@@ -24,15 +24,26 @@ NODE_OUT = """▶ bin
 ℹ tests 2
 ℹ skipped 1
 """
-
-
 def test_the_skipped_tests_are_read_by_name():
     names = [next(g for g in m.groups() if g) for m in recent.SKIPPED_TEST.finditer(NODE_OUT)]
     assert names == ["does not follow an existing dangling symlink with --no-clobber"]
+
+    assert [
+        next(g for g in m.groups() if g)
+        for m in recent.SKIPPED_TEST.finditer(
+            "ok 3 - rounds to cents (1.2ms) # SKIP\n"
+        )
+    ] == ["rounds to cents"]
+
     tap = "ok 3 - rounds to cents # SKIP not on windows\n--- SKIP: TestRounds (0.00s)\ntest tests::rounds ... ignored\n"
     assert [next(g for g in m.groups() if g) for m in recent.SKIPPED_TEST.finditer(tap)] == \
         ["rounds to cents", "TestRounds", "rounds"]
 
+    # A multi-character marker must be accepted by the Node output pattern.
+    multi_marker = "xx rounds totals to cents (0.7ms) # SKIP\n"
+    assert [next(g for g in m.groups() if g)
+            for m in recent.SKIPPED_TEST.finditer(multi_marker)] == \
+        ["rounds totals to cents"]
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_a_fix_whose_own_test_is_skipped_here_is_not_called_unnoticed(tmp_path):

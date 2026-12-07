@@ -1891,8 +1891,14 @@ PYTEST_FILE = re.compile(r"(?:test_[^/]*|[^/]*_test)\.py$")
 
 # Skipped tests, by name: node --test ("﹣ name (0.6ms) # SKIP"), TAP ("ok 3 - name # SKIP"), go test -v
 # ("--- SKIP: TestX"), cargo test ("test name ... ignored"), pytest -rs ("SKIPPED [1] t.py::test_x" / "t.py::test_x SKIPPED").
-SKIPPED_TEST = re.compile(r"^\s*\S (.+?) \([\d.]+m?s\) # SKIP\b|^\s*ok \d+ - (.+?) # SKIP\b|--- SKIP: (\S+)|"
-                          r"^test (?:\S+::)?(\S+) \.\.\. ignored|::(\w+)(?:\[[^\]]*\])? SKIPPED", re.M)
+SKIPPED_TEST = re.compile(
+    r"^\s*ok \d+ - (.+?)(?: \([\d.]+m?s\))? # SKIP\b|"
+    r"^\s*\S+ (.+?) \([\d.]+m?s\) # SKIP\b|"
+    r"--- SKIP: (\S+)|"
+    r"^test (?:\S+::)?(\S+) \.\.\. ignored|"
+    r"::(\w+)(?:\[[^\]]*\])? SKIPPED",
+    re.M,
+)
 
 
 def own_test_skipped(root: Path, c: dict, out: str) -> str:
