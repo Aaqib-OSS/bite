@@ -1249,3 +1249,78 @@ def test_a_failing_cleanup_lookup_never_stops_the_other_jobs():
     clerk(gh, st=st).run()
     assert [p for _, p, _ in gh.writes] == ["/repos/connabyss/bite/issues/7/comments"]  # the note still went up
     assert st["retire_pending"] == [["connabyss/bite", 51, 9, nc.MARK]]  # kept for next pass
+
+
+# ---------------------------------------------------------------- heartbeat (dead-man switch)
+
+class _Resp:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_heartbeat_is_off_without_an_address():
+    called = []
+    assert nc.heartbeat({"heartbeat_url": ""}, opener=lambda *a, **k: called.append(a)) is False
+    assert called == []
+
+
+def test_heartbeat_posts_who_it_is_how_late_counts_and_the_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(nc, "HERE", tmp_path)
+    (tmp_path / "beat_key.txt").write_text("s3cret\n", encoding="utf-8")
+    sent = []
+
+    def opener(req, timeout):
+        sent.append((req.full_url, req.get_method(), json.loads(req.data)))
+        return _Resp()
+
+    cfg = {"heartbeat_url": "https://example.test/api/beat", "heartbeat_key_file": "beat_key.txt",
+           "heartbeat_late_minutes": 20}
+    assert nc.heartbeat(cfg, opener=opener) is True
+    assert sent == [("https://example.test/api/beat", "POST", {"bot": "night-clerk", "late_after_min": 20, "key": "s3cret"})]
+
+
+def test_a_failed_heartbeat_never_stops_the_clerk(tmp_path, monkeypatch):
+    monkeypatch.setattr(nc, "HERE", tmp_path)
+
+    def opener(req, timeout):
+        raise urllib.error.URLError("no network")
+
+    assert nc.heartbeat({"heartbeat_url": "https://example.test/api/beat"}, opener=opener) is False
+
+
+def test_the_loop_beats_after_each_live_full_pass_only():
+    src = (Path(__file__).parent.parent / "bot" / "night_clerk.py").read_text(encoding="utf-8")
+    loop = src.split("    next_full = 0.0\n    while True:\n", 1)[1]
+    assert '        if not quick and not cfg["dry_run"]:\n            heartbeat(cfg)' in loop
+    assert nc.DEFAULTS["heartbeat_url"] == ""  # off unless the PC's own night_clerk.json sets it
+
+
+def test_heartbeat_never_sends_the_key_over_plain_http():
+    called = []
+    assert nc.heartbeat({"heartbeat_url": "http://example.test/api/beat"}, opener=lambda *a, **k: called.append(a)) is False
+    assert called == []
+
+
+def test_the_loop_sends_no_beat_on_a_dry_run_or_a_quick_look(monkeypatch, tmp_path):
+    beats = []
+    monkeypatch.setattr(nc, "heartbeat", lambda cfg: beats.append(cfg["dry_run"]))
+    monkeypatch.setattr(nc, "run_repos", lambda *a, **k: None)
+    monkeypatch.setattr(nc, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(nc, "HERE", tmp_path)
+    (tmp_path / "k.pem").write_text("x", encoding="utf-8")
+    for dry in (True, False):
+        cfg = tmp_path / f"c{dry}.json"
+        cfg.write_text(json.dumps({"app_id": "1", "key_file": "k.pem", "dry_run": dry,
+                                   "heartbeat_url": "https://example.test/api/beat"}), encoding="utf-8")
+        assert nc.main(["--once", "--config", str(cfg)]) == 0
+    assert beats == [False]  # only the live full pass beat
+
+
+def test_a_mistyped_heartbeat_url_is_skipped_not_fatal():
+    for bad in (True, 1, ["https://example.test"], None):
+        assert nc.heartbeat({"heartbeat_url": bad}, opener=lambda *a, **k: 1 / 0) is False

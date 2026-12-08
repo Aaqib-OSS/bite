@@ -102,6 +102,13 @@ DEFAULTS = {
     "skip_authors": ["dependabot[bot]"],
     # the plain-words note on outside contributors' pull requests too (off: it goes in the morning digest only)
     "explain_outside": False,
+    # a dead-man switch: after each full pass, tell this address "still here". Something off the PC (the
+    # maintainer's phone app) raises the alarm when the beats stop, which is the only way to hear about a PC that
+    # lost power. Empty = off. The address stays in night_clerk.json, never in this repo.
+    "heartbeat_url": "",
+    "heartbeat_key_file": "beat_key.txt",
+    # how long without a beat counts as down; a full pass is every_minutes apart
+    "heartbeat_late_minutes": 20,
 }
 
 
@@ -1119,6 +1126,24 @@ def run_repos(cfg, brain, state, now, log, token_for=None, quick=False):
             forget(repo)
 
 
+def heartbeat(cfg, opener=None):
+    """Best effort "still here" to heartbeat_url after a full pass. Never raises: a missed beat is the alarm."""
+    url = cfg.get("heartbeat_url")
+    if not isinstance(url, str) or not url.lower().startswith("https://"):
+        return False  # off, or not HTTPS: the key would cross the network in plain text
+    try:
+        key_file = HERE / cfg.get("heartbeat_key_file", "beat_key.txt")
+        key = key_file.read_text(encoding="utf-8").strip() if key_file.exists() else ""
+        body = json.dumps({"bot": "night-clerk", "late_after_min": int(cfg.get("heartbeat_late_minutes") or 20),
+                           "key": key}).encode()
+        req = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": "night-clerk"})
+        with (opener or urllib.request.urlopen)(req, timeout=15) as r:
+            return 200 <= r.status < 300
+    except Exception:  # noqa: BLE001 - a beat must never stop the clerk
+        return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Night Clerk, CH's own bot for his repos.")
     ap.add_argument("--once", action="store_true", help="one pass, then stop")
@@ -1175,6 +1200,8 @@ def main(argv=None):
         run_repos(cfg, brain, state, now, log, token_for=token_for, quick=quick)
         if not cfg["dry_run"]:
             save_state(state_path, state)  # a dry run remembers nothing, so going live posts everything it showed
+        if not quick and not cfg["dry_run"]:
+            heartbeat(cfg)  # a dry run is a rehearsal: it must not keep the alarm quiet
         if args.once:
             return 0
         wait = next_full - time.time()

@@ -7,6 +7,7 @@ build/
 # Night Clerk's settings, key, memory and log stay on CH's PC
 bot/night_clerk.json
 bot/*.pem
+bot/beat_key.txt
 bot/night_clerk_state.json
 bot/night_clerk.log
 
