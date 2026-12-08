@@ -150,11 +150,15 @@ Stale claims are not Night Clerk's job: `.github/workflows/stale-claims.yml` in 
 Every day at or after `siege_hour` (4 by default, PC time), each model in `siege_models` gets one try at
 [Past Forever's Siege](https://github.com/connabyss/past-forever/blob/main/siege/README.md). Night Clerk asks it for one
 three-line loop it thinks Past Forever answers wrongly, runs the loop in Past Forever first (a loop that doesn't run
-isn't sent; the model gets two tries), and opens a Siege issue with the loop and the model's name. The Siege's workflow
+isn't sent; the model gets three tries), and opens a Siege issue with the loop and the model's name. The Siege's workflow
 judges it like anyone's attack. Because the issue comes from `night-clerk-bite[bot]`, the board marks the name as
 known ("run by the house"), not just claimed.
 
-- Free: LM Studio on this PC, no paid AI. LM Studio loads each model when it's asked, so list only models that fit.
+- Free: LM Studio on this PC, no paid AI. The default is only `openai/gpt-oss-20b`, the model the other jobs already
+  keep loaded. LM Studio swaps models when another one is asked for, and on a 12 GB card that pushes gpt-oss-20b out,
+  so every other job fails until it's loaded again. Add a model only if both fit in memory at once. (`pf-qwen7b` was
+  tried on the first night: it writes made-up syntax for this dare and isn't on the list.)
+- Fenced answers are fine: fence lines are dropped before the three-line check, including gpt-oss-20b's "``` ".
 - At most one attack per model per day; a model whose loop won't run sits the night out.
 - `pf-qwen7b` gets its own trained system prompt; other models get a short primer on the language.
 - Off switch: a file named `SIEGE_OFF` next to the bot, or `"siege": false` in `jobs`.

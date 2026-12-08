@@ -83,10 +83,10 @@ def test_nothing_before_the_hour_off_the_repo_or_with_the_off_switch(monkeypatch
 
 def test_a_model_whose_loop_is_not_a_loop_or_does_not_run_sits_the_night_out(monkeypatch, tmp_path):
     monkeypatch.setattr(s, "HERE", tmp_path)
-    asked = fake(monkeypatch, ["show 1/7", "a poem"])
+    asked = fake(monkeypatch, ["show 1/7", "a poem", "count n = 0   p = 1"])  # the last is pf-qwen7b's real first-night answer
     c = Clerk(models=("pf-qwen7b",))
     s.run(c, s.REPO)
-    assert asked == ["pf-qwen7b", "pf-qwen7b"] and not c.opened
+    assert asked == ["pf-qwen7b"] * s.TRIES == ["pf-qwen7b"] * 3 and not c.opened
     assert "sits tonight out (its answer wasn't a three-line loop)" in c.logs[-1]
     fake(monkeypatch, [], runs=False)
     c2 = Clerk(models=("pf-qwen7b",))
@@ -194,3 +194,16 @@ def test_a_cut_off_reply_from_lm_studio_skips_the_model(monkeypatch, tmp_path):
     c = Clerk(models=("pf-qwen7b",))
     s.run(c, s.REPO)
     assert not c.opened and "skipped" in c.logs[-1]
+
+
+def test_a_fenced_answer_with_a_space_after_the_backticks_is_still_a_loop():
+    # what gpt-oss-20b really sent on its first night: "``` " kept the fences in, and the loop was thrown away
+    fenced = "``` \nx = 0\nforever: x = x + 1 / x\nshow x\n```\n"
+    src, said = s.attack(Path("clone"), "http://lm", "openai/gpt-oss-20b", asker=lambda url, model: fenced,
+                         runner=lambda clone, src: (True, "can't see the end"))
+    assert src == "x = 0\nforever: x = x + 1 / x\nshow x"
+
+
+def test_by_default_only_the_model_the_other_jobs_keep_loaded_attacks():
+    import night_clerk
+    assert night_clerk.DEFAULTS["siege_models"] == ["openai/gpt-oss-20b"]

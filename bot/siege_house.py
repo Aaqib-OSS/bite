@@ -27,7 +27,7 @@ import pf_teammate  # run_pf, EngineTrouble and the PF model's own system prompt
 HERE = Path(__file__).resolve().parent
 REPO = "connabyss/past-forever"
 OFF = "SIEGE_OFF"
-TRIES = 2  # answers per model per night before it sits the night out
+TRIES = 3  # answers per model per night before it sits the night out
 MAX_CHARS = 600
 
 PRIMER = (
@@ -46,6 +46,12 @@ DARE = (
 def model_name(model):
     """What the board shows: the model's own name, without LM Studio's publisher prefix."""
     return re.sub(r"[^A-Za-z0-9 ._+:()-]", "", model.split("/")[-1])[:40] or "a local model"
+
+
+def unfence(text):
+    """Drop code-fence lines a model left in: gpt-oss-20b often opens with "``` " (a space after the backticks),
+    which pf_teammate.code_of doesn't take off."""
+    return "\n".join(ln for ln in text.replace("\r", "").splitlines() if not re.fullmatch(r"\s*(```|~~~)[\w+-]*\s*", ln)).strip()
 
 
 def looks_like_loop(src):
@@ -76,7 +82,7 @@ def attack(clone, url, model, asker=None, runner=None):
     asker, runner = asker or ask, runner or pf_teammate.run_pf
     why = "no answer"
     for _ in range(TRIES):
-        src = asker(url, model).replace("\r", "").strip()
+        src = unfence(asker(url, model))
         if not looks_like_loop(src):
             why = "its answer wasn't a three-line loop"
             continue
