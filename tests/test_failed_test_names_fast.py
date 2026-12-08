@@ -20,3 +20,17 @@ def test_pytest_names_still_read_the_last_part():
     assert recent.caught_by("FAILED tests/t.py::TestA::test_one - assert 1 == 2\n") == "`test_one`"
     assert recent.caught_by("FAILED tests/t.py::test_two[a-b]\n") == "`test_two[a-b]`"
     assert recent.caught_by("ERROR tests/t.py::TestA::TestB::test_three\n") == "`test_three`"
+
+
+def test_node_test_names_the_failing_test_in_tap_and_spec_output():
+    # node --test writes TAP when it isn't on a terminal (node 20-22), naming the failure on a "not ok" line.
+    assert recent.caught_by("not ok 1 - total rounds to cents\n") == "`total rounds to cents`"
+    assert recent.caught_by("    not ok 2 - a nested subtest fails\n") == "`a nested subtest fails`"
+    # A SKIP or TODO directive is not a failure, with or without a reason after it.
+    assert recent.caught_by("ok 3 - names things # SKIP\n") == ""
+    assert recent.caught_by("not ok 4 - expected to flake # TODO\n") == ""
+    assert recent.caught_by("not ok 5 - a todo test # TODO will write later\n") == ""
+    assert recent.caught_by("ok 6 - a skipped test # SKIP not ready yet\n") == ""
+    # node 24's default reporter (spec format) names the failure the same way, with a decimal duration.
+    assert recent.caught_by("✖ a real failure (1.3139ms)\n") == "`a real failure`"
+    assert recent.caught_by("✕ a jest failure (5 ms)\n") == "`a jest failure`"

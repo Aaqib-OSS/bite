@@ -1563,13 +1563,18 @@ def unnoticed_part(root: Path, c: dict, folder: Path, fcfg, fast=None) -> list:
     return [] if len(missed) == len(ps) else missed
 
 
-# The names of failing tests, as pytest, unittest, go test, cargo test, jest, dotnet test, Maven and Gradle print them.
-# pytest's \S+:: already takes every earlier "x::" part, so the name after the last :: is what's kept. (An extra
-# (?:\S+::)* there made a line full of :: take forever: CodeQL alert #3.)
+# The names of failing tests, as pytest, unittest, go test, cargo test, jest, node's test runner, dotnet test,
+# Maven and Gradle print them. pytest's \S+:: already takes every earlier "x::" part, so the name after the last
+# :: is what's kept. (An extra (?:\S+::)* there made a line full of :: take forever: CodeQL alert #3.)
+# node's runner writes TAP when it isn't on a terminal ("not ok 1 - name") and its own spec format otherwise
+# ("✖ name (1.3139ms)", the same ✕ line jest prints). A TAP line carrying a SKIP or TODO directive (a reason may
+# follow it) is not a failure, so the name stops before " # SKIP" or " # TODO" and only a line that reaches the
+# end of the line without one is matched.
 FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) \S+::([\w\[\]-]+)|^(?:FAIL|ERROR): (\w+) \(|--- FAIL: (\S+)|"
-                         r"^test (\S+) \.\.\. FAILED|^\s*✕ (.+?)(?: \(\d+ ?ms\))?$|^\s*Failed (\S+) \[|"
+                         r"^test (\S+) \.\.\. FAILED|^\s*[✕✖] (.+?)(?: \(\d+(?:\.\d+)? ?ms\))?$|^\s*Failed (\S+) \[|"
                          r"^\[ERROR\] (?:[\w$]+\.)*?([\w$]+\.[\w$]+|[\w$]+)(?:\([\w.$]*\))?\s+(?:-- )?Time elapsed:.*<<< (?:FAILURE|ERROR)!|"
-                         r"^(?:[\w$]+\.)*([\w$]+ > .+?) FAILED$", re.M)
+                         r"^(?:[\w$]+\.)*([\w$]+ > .+?) FAILED$|"
+                         r"^\s*not ok \d+ - ((?:(?! # (?i:SKIP|TODO)).)+)$", re.M)
 
 
 def caught_by(out: str) -> str:
