@@ -33,11 +33,11 @@ make a Sigstore attestation for each file, so there is no private signing key to
 
 ```
 python -m pip install pypi-attestations
-python -m pypi_attestations verify pypi --repository https://github.com/connabyss/bite bite_check-1.0.12-py3-none-any.whl
+python -m pypi_attestations verify pypi --repository https://github.com/connabyss/bite bite_check-1.0.13-py3-none-any.whl
 ```
 
 Pass the path of your own file (here, a wheel in the current folder): a file changed after it was published
-fails. Writing `pypi:bite_check-1.0.12-py3-none-any.whl` instead checks the copy on PyPI without a download. What
+fails. Writing `pypi:bite_check-1.0.13-py3-none-any.whl` instead checks the copy on PyPI without a download. What
 a pass proves: the file is the one published to PyPI by a GitHub Actions run in connabyss/bite. It doesn't prove
 which workflow in the repo built it, or that the code in it is free of bugs.
 

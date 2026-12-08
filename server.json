@@ -8,13 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/connabyss/bite",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "bite-check",
-      "version": "1.0.12",
+      "version": "1.0.13",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

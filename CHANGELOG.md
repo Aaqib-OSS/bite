@@ -3,6 +3,27 @@
 What changed in each Bite release, newest first. Numbers link to the pull request on
 github.com/connabyss/bite. Install or update: `pipx install --force bite-check --pip-args="--no-cache-dir"`.
 
+## 1.0.13 (2026-12-08)
+
+Bite now makes small breaks in the lines you just changed and tells you which ones your tests miss. Thanks to
+[@arpitgoswami](https://github.com/arpitgoswami) (#297), [@Mugunth007](https://github.com/Mugunth007) (#327) and
+[@8Ashwinee](https://github.com/8Ashwinee) (#328) for their pull requests.
+
+- Small breaks in the changed lines: after a test notices your change, `bite live`, the Claude Code Stop hook and
+  the MCP `check_fix` tool flip a comparison, swap an operator or nudge a number in just the lines you changed (up
+  to 8 breaks, within 2 minutes) and name any break the tests still pass. No API key and no cost. Turn it off with
+  `--no-mutate`, `"mutate": false` or `mutate = off` in `.bite.ini`, tune it with `mutate_max` and
+  `mutate_seconds`, and keep one line out with a `no mutate` comment (#347).
+- Deno projects get `deno test` guessed as their test command (#327).
+- Node tests skipped with a duration or a multi-character marker are no longer counted as passing (#328), and
+  `bite live` names the test that noticed when node prints TAP or spec output, skipping the summary heading and
+  todo lines (#297, #344).
+- A missing pytest plugin (say `-n auto` without pytest-xdist) is named with its install line instead of
+  "your tests already fail" (#345).
+- Three crashes a new fuzzer found are fixed: an odd MCP message no longer kills `bite mcp` (it gets a JSON-RPC
+  error reply), the live hook skips transcript lines that aren't objects, and a folder setting no OS can open is
+  a plain settings error (#325).
+
 ## 1.0.12 (2026-12-04)
 
 A security release: it closes ways past the paid step's command filter and keeps odd test names out of the
