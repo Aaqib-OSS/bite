@@ -1,0 +1,8 @@
+{
+  "repo": "connabyss/bite",
+  "screen": [1280, 800],
+  "payoffs": [
+    {"text": "Would your tests catch it if the bug came back?"},
+    {"image": "bite-catch.svg"}
+  ]
+}

@@ -14,6 +14,8 @@ exclude = [
   '^https://avatars\.githubusercontent\.com/',
   # PyPI shows robots a JavaScript check page instead of the project page
   '^https://pypi\.org/',
+  # npm answers robots with 403 Forbidden (Bite PR #346); the package page loads fine in a browser
+  '^https://www\.npmjs\.com/',
   # pages that need a signed-in GitHub user
   '^https://github\.com/connabyss/bite/security/advisories/new',
   '^https://github\.com/connabyss/bite/issues/new',

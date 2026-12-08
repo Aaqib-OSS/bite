@@ -1,0 +1,108 @@
+name: Findability
+# Does a stranger see the payoff on the README's first screen? .github/findability.py opens the README the way
+# GitHub renders it and checks each payoff in .github/findability.json fits on the first 1280x800 screen.
+# On every pull request that changes the README, the check goes red. Weekly (and by hand from the default
+# branch), a separate job keeps one issue, made by this workflow and labeled findability, up to date: opened or
+# edited when a payoff is measured off the first screen, closed when it's back. A run that couldn't measure
+# (setup or the browser failed) goes red but leaves that issue alone.
+on:
+  schedule:
+    - cron: '41 14 * * 1'   # Mondays, 9:41 AM Eastern
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - README.md
+      - .github/findability.*
+      - .github/requirements/findability.txt
+      - .github/workflows/findability.yml
+
+permissions:
+  contents: read
+
+# runs on the live README go one at a time, in order, measuring and reporting together, so an older result
+# never overwrites a newer one; each pull request has its own lane
+concurrency:
+  group: findability-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+  cancel-in-progress: false
+
+jobs:
+  first-screen:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.check.outputs.code }}
+      log: ${{ steps.check.outputs.log }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install Playwright (hash-pinned)
+        run: |
+          python -m pip install --quiet --require-hashes -r .github/requirements/findability.txt
+          python -m playwright install --with-deps chromium
+      - name: Check the README's first screen
+        id: check
+        env:
+          # the README at the exact commit whose config this run uses, so the two always match
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          code=0
+          python .github/findability.py ${REF:+--ref "$REF"} > findability.log 2>&1 || code=$?
+          cat findability.log
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          { echo 'log<<FINDABILITY_EOF'; head -c 4000 findability.log; echo; echo 'FINDABILITY_EOF'; } >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Save what the first screen showed
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: findability
+          path: findability.png
+          if-no-files-found: ignore
+
+  report:
+    # only the weekly run and hand runs from the default branch speak for the live README
+    needs: first-screen
+    if: always() && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the findability issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CODE: ${{ needs.first-screen.outputs.code }}
+          LOG: ${{ needs.first-screen.outputs.log }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker='<!-- findability-report -->'
+          if [ "$CODE" != 0 ] && [ "$CODE" != 1 ]; then
+            echo "The check couldn't measure the README (exit code '${CODE:-none}'), so the findability issue is left as it is."
+            exit 0
+          fi
+          gh label create findability --color 0c2c1f --description "The README's payoff fell off its first screen" --force >/dev/null
+          # only issues this workflow made: opened by the Actions bot, labeled findability, carrying the marker
+          mine=$(gh issue list --label findability --state open --author app/github-actions --limit 50 --json number,body \
+            --jq "[.[] | select(.body | contains(\"$marker\")) | .number] | sort | .[]")
+          if [ "$CODE" = 0 ]; then
+            for n in $mine; do gh issue close "$n" --comment "The payoff is back on the README's first screen: $RUN_URL"; done
+            exit 0
+          fi
+          { echo "$marker"
+            echo "A stranger landing on the README no longer sees the payoff on the first screen (1280x800)."
+            echo
+            echo '```'; printf '%s\n' "$LOG"; echo '```'
+            echo
+            echo "Screenshot: the **findability** artifact on $RUN_URL. Fix: move the payoff up, or update"
+            echo "\`.github/findability.json\` if the payoff itself changed. This issue closes itself once the check passes."
+          } > body.md
+          first=$(printf '%s\n' $mine | head -n 1)
+          if [ -n "$first" ]; then
+            gh issue edit "$first" --body-file body.md
+            for n in $(printf '%s\n' $mine | tail -n +2); do gh issue close "$n" --comment "Duplicate of #$first."; done
+          else
+            gh issue create --title "README: the payoff fell off the first screen" --label findability --body-file body.md
+          fi
