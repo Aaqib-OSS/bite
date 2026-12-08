@@ -2,6 +2,9 @@ name: bite
 
 on:
   pull_request:
+  # A bot's own pull request (Docs Keeper, Bite's self-check) starts no checks: a workflow token's pull request never
+  # does. The bot starts this by name on its branch instead, and the action checks the branch since it left main.
+  workflow_dispatch:
 
 permissions:
   contents: read

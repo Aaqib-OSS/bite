@@ -72,5 +72,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KEEPER_SHA: ${{ needs.check.outputs.sha }}
           KEEPER_BASE: ${{ github.event.repository.default_branch }}
-          KEEPER_CHECKS: tests.yml
+          KEEPER_CHECKS: tests.yml bite.yml
         run: python3 .github/docs_keeper.py publish "$RUNNER_TEMP/keeper.json"

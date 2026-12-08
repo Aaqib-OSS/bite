@@ -127,6 +127,8 @@ def test_a_gap_opens_an_issue_then_a_pull_request_that_closes_it(tmp_path):
     assert order.index("repos/o/bite/issues") < order.index("repos/o/bite/pulls")
     # A workflow's pull request gets no checks by itself; main needs them to merge.
     assert posted(calls, "/actions/workflows/tests.yml/dispatches") == {"ref": "bite/self-check-70"}
+    # The bite check is required too ("helpers must pass"), and it can't start itself either.
+    assert posted(calls, "/actions/workflows/bite.yml/dispatches") == {"ref": "bite/self-check-70"}
 
 
 OLD = f"old\n<!-- bite-self-check: {S} -->\n"

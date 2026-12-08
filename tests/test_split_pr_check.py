@@ -105,3 +105,14 @@ def test_parts_gathered_leave_nothing_noticed_to_check_again(tmp_path):
     assert "3 commits checked before with" in out, out
     for sha in shas:
         assert any(ln.startswith(f"  {sha} ") and "noticed by test_" in ln for ln in out.splitlines()), out
+
+
+def test_bots_start_every_check_main_needs_and_each_can_be_started():
+    """A workflow token's pull request starts no checks, so the Docs Keeper and the self-check start them by name.
+    Each one they start must take workflow_dispatch, and both must start the bite check (it's required)."""
+    flows = KIT / ".github" / "workflows"
+    keeper = re.search(r"KEEPER_CHECKS: (.+)", (flows / "docs-keeper.yml").read_text(encoding="utf-8")).group(1).split()
+    started = set(keeper) | set(re.findall(r'"(\w+\.yml)"', (KIT / "bot" / "self_check.py").read_text(encoding="utf-8")))
+    assert "bite.yml" in keeper and {"tests.yml", "bite.yml"} <= started
+    for wf in started:
+        assert re.search(r"^  workflow_dispatch:", (flows / wf).read_text(encoding="utf-8"), re.M), wf

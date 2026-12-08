@@ -198,10 +198,11 @@ def main() -> int:
             "description": ("; ".join(f"{Path(where[f]).name} fails when {held[f][0]} is taken out" for f in files))[:140]})
     except RuntimeError as e:
         print(f"::warning::Bite couldn't put its own check on #{pr} (the workflow needs statuses: write): {e}")
-    try:  # a workflow_dispatch is the one start a workflow's token may give: the checks main needs then run
-        api("POST", f"repos/{repo}/actions/workflows/tests.yml/dispatches", {"ref": branch})
-    except RuntimeError as e:
-        print(f"::warning::Bite couldn't start the tests on #{pr} (the workflow needs actions: write): {e}")
+    for wf in ("tests.yml", "bite.yml"):  # main needs both checks; a workflow token's pull request starts neither
+        try:  # a workflow_dispatch is the one start a workflow's token may give: the checks main needs then run
+            api("POST", f"repos/{repo}/actions/workflows/{wf}/dispatches", {"ref": branch})
+        except RuntimeError as e:
+            print(f"::warning::Bite couldn't start {wf} on #{pr} (the workflow needs actions: write): {e}")
     return 0
 
 

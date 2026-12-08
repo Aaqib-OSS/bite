@@ -67,6 +67,8 @@ runs:
         HEAD_REF: ${{ github.event.pull_request.head.ref }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         BADGE_BRANCH: ${{ inputs.badge-branch }}
+        EVENT: ${{ github.event_name }}
+        DEFAULT: ${{ github.event.repository.default_branch }}
       run: |
         post_comment() {
           [ "$COMMENT" = "true" ] || return 0
@@ -104,8 +106,19 @@ runs:
           python3 "$GITHUB_ACTION_PATH/publish_badge.py"
           exit 0
         fi
+        if [ -z "$BASE" ] && [ "$EVENT" = "workflow_dispatch" ] && [ -n "$DEFAULT" ]; then
+          # Started by name on a branch: a bot's pull request (a workflow token's pull request starts no checks, so
+          # the bot starts this one itself). Check the branch's commits since it left the default branch; there's no
+          # pull request number here, so the result goes to the job summary, not a comment.
+          BASE=$(git merge-base "origin/$DEFAULT" HEAD) || { echo "Bite couldn't find where this branch left $DEFAULT."; exit 1; }
+          COMMENT=false
+          if [ "$(git rev-list --count --no-merges "$BASE..HEAD")" -eq 0 ]; then
+            echo "Bite: no commits on this branch since $DEFAULT, so nothing to check." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+        fi
         if [ -z "$BASE" ]; then
-          echo "Bite's check runs on pull requests (on: pull_request), or on a push with badge-branch set."
+          echo "Bite's check runs on pull requests (on: pull_request), on a branch started by name (workflow_dispatch), or on a push with badge-branch set."
           exit 1
         fi
         n=$(git rev-list --count --no-merges "$BASE..HEAD")
