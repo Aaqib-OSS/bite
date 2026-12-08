@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import starter_shelf  # noqa: E402  (lives next to this file)
 import pf_teammate  # noqa: E402  (lives next to this file)
 import trawl_teammate  # noqa: E402  (lives next to this file)
+import siege_house  # noqa: E402  (lives next to this file)
 
 HERE = Path(__file__).resolve().parent
 API = "https://api.github.com"
@@ -76,7 +77,7 @@ DEFAULTS = {
     # so a verdict about code that was just fixed is weighed again within about a minute (0 turns it off)
     "watch_seconds": 60,
     "jobs": {"explain": True, "digest": True, "label": True, "referee": True, "idea": True, "shelf": False, "teammate": False,
-             "trawl_teammate": False},
+             "trawl_teammate": False, "siege": True},
     "dry_run": True,
     # the starter shelf runs on the first pass at or after this hour, PC time, with up to shelf_tries model
     # answers per repo per day; it keeps fresh copies of the repos here to check ideas against
@@ -88,6 +89,10 @@ DEFAULTS = {
     "utc_offset_hours": None,
     # the issue the digests go on; 0 = Night Clerk opens "The Night Ledger" once and remembers it
     "ledger_issue": 0,
+    # the Siege house models (siege_house.py): every day at or after siege_hour, PC time, each of these LM Studio
+    # models gets to throw one loop at Past Forever's Siege. Names as LM Studio knows them.
+    "siege_hour": 4,
+    "siege_models": ["pf-qwen7b", "openai/gpt-oss-20b"],
     "lmstudio_url": "http://localhost:1234/v1",
     "lmstudio_model": "openai/gpt-oss-20b",
     # gpt-oss 20B runs with a 16k context on CH's card: about 24,000 characters of diff fit with room to answer.
@@ -656,7 +661,7 @@ class Clerk:
             return
         self.retry_retirements()
         for repo in self.cfg["repos"]:
-            for job in ("explain", "label", "referee", "idea", "shelf", "teammate", "trawl_teammate"):
+            for job in ("explain", "label", "referee", "idea", "shelf", "teammate", "trawl_teammate", "siege"):
                 if self.cfg["jobs"].get(job):
                     try:
                         getattr(self, f"{job}_all")(repo)
@@ -1050,6 +1055,10 @@ class Clerk:
 
     def teammate_all(self, repo):
         pf_teammate.run(self, repo)
+
+    # the Siege house models (siege_house.py): local models attack Past Forever's Siege, one loop each a day
+    def siege_all(self, repo):
+        siege_house.run(self, repo)
 
     # the Trawl teammate (trawl_teammate.py): the same, for connabyss/trawl (/trawl or the trawl-bot label)
     def trawl_teammate_all(self, repo):

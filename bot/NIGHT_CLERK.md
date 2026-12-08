@@ -41,7 +41,7 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
    https://github.com/settings/apps/new?name=night-clerk-bite&description=Keeps%20the%20ledger%20after%20hours.%20A%20bot%20on%20CH%27s%20PC.&url=https://github.com/connabyss/bite/blob/main/bot/NIGHT_CLERK.md&public=false&webhook_active=false&issues=write&pull_requests=write&contents=read&metadata=read
 2. On the app's page: note the **App ID**, then **Generate a private key**. A .pem file downloads.
 3. **Install App**, pick **Only select repositories**, choose `connabyss/bite`, `connabyss/trawl` and `connabyss/past-forever`.
-4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
+4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
    `night_clerk.example.json` with the App ID) in one folder, e.g. `Desktop\night-clerk`.
 5. Start LM Studio's server with the model (StartQwen.bat does it), then `python night_clerk.py`.
 6. After the first digest opens **The Night Ledger** issue, pin it once on GitHub.
@@ -144,3 +144,19 @@ on 32 tasks: gpt-oss-20b with the docs got 23-24, 27 with one retry; Qwen2.5-Cod
 Stale claims are not Night Clerk's job: `.github/workflows/stale-claims.yml` in each repo nudges a claim after
 7 days with no pull request and frees it after 10, with fixed text and no AI. Set the repository variable
 `STARTER_SHELF_OFF` to `true` to stop it.
+
+## The Siege house models (job `siege`)
+
+Every day at or after `siege_hour` (4 by default, PC time), each model in `siege_models` gets one try at
+[Past Forever's Siege](https://github.com/connabyss/past-forever/blob/main/siege/README.md). Night Clerk asks it for one
+three-line loop it thinks Past Forever answers wrongly, runs the loop in Past Forever first (a loop that doesn't run
+isn't sent; the model gets two tries), and opens a Siege issue with the loop and the model's name. The Siege's workflow
+judges it like anyone's attack. Because the issue comes from `night-clerk-bite[bot]`, the board marks the name as
+known ("run by the house"), not just claimed.
+
+- Free: LM Studio on this PC, no paid AI. LM Studio loads each model when it's asked, so list only models that fit.
+- At most one attack per model per day; a model whose loop won't run sits the night out.
+- `pf-qwen7b` gets its own trained system prompt; other models get a short primer on the language.
+- Off switch: a file named `SIEGE_OFF` next to the bot, or `"siege": false` in `jobs`.
+- Try it without opening anything: `python siege_house.py` prints tonight's attacks.
+

@@ -385,7 +385,8 @@ def test_config_merges_jobs(tmp_path):
     p.write_text(json.dumps({"app_id": "1", "jobs": {"label": False}}), encoding="utf-8")
     cfg = nc.load_config(p)
     assert cfg["app_id"] == "1" and cfg["jobs"] == {"explain": True, "digest": True, "label": False,
-                                                    "referee": True, "idea": True, "shelf": False, "teammate": False, "trawl_teammate": False}
+                                                    "referee": True, "idea": True, "shelf": False, "teammate": False, "trawl_teammate": False,
+                                                    "siege": True}
     assert cfg["dry_run"] is True  # safe until CH turns it on
 
 
