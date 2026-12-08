@@ -34,3 +34,14 @@ def test_node_test_names_the_failing_test_in_tap_and_spec_output():
     # node 24's default reporter (spec format) names the failure the same way, with a decimal duration.
     assert recent.caught_by("✖ a real failure (1.3139ms)\n") == "`a real failure`"
     assert recent.caught_by("✕ a jest failure (5 ms)\n") == "`a jest failure`"
+
+
+def test_node_spec_summary_heading_and_todo_lines_are_not_failures():
+    # node's spec reporter with one todo test and one real failure: the todo line carries "# reason" after its
+    # duration, and the summary heading repeats every ✖ line. Only the real failure is a failing test.
+    out = ("✖ todo thing (1.51ms) # later\n✖ real failure (0.25ms)\n✖ failing tests:\n\n"
+           "✖ todo thing (1.51ms) # later\n✖ real failure (0.25ms)\n")
+    assert recent.caught_by(out) == "`real failure`"
+    assert recent.caught_by("✖ failing tests:\n") == ""
+    # A real failure whose name holds duration-like text still ends in its own duration, so it keeps its full name.
+    assert recent.caught_by("✖ parses (1ms) # comment (3.2ms)\n") == "`parses (1ms) # comment`"
