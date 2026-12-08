@@ -83,7 +83,7 @@ jobs:
           hi_mark="<!-- welcome:first-pr -->"
           thanks_mark="<!-- welcome:merged -->"
           owner_mark="<!-- welcome:owner-thanked -->"  # never posted: only marks an owner comment in $said
-          since=$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-2d +%Y-%m-%dT%H:%M:%SZ)  # GNU date, else BSD/macOS
+          since=${SINCE:-$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-2d +%Y-%m-%dT%H:%M:%SZ)}  # GNU date, else BSD/macOS
           # A thank-you that says what they did: the PR's title without its "feat(x):" prefix, where it shows up
           # (from the changed files), the issues it closes and how many of their PRs were merged here.
           thank_you() {
@@ -121,6 +121,10 @@ jobs:
                     elif .user.login == \"$OWNER_LOGIN\" and .created_at >= \"$merged\" then \"$owner_mark\" else empty end")
             body=""
             if [ "$merged" != "-" ]; then
+              # only merges from the last 2 days: an old merged PR that just got a comment or label is
+              # "recently updated" too, and thanking it now would land weeks late (or twice, if it was
+              # thanked by hand or by an older version of this file)
+              if [[ "$merged" < "$since" ]]; then continue; fi
               # the old pull_request_target version (before 2026-12-02) posted these without a marker
               if grep -qF -e "$thanks_mark" -e "Merged! Thank you, @" <<<"$said"; then continue; fi
               # the maintainer already thanked them by hand after the merge: one thank-you per merge, never two

@@ -102,10 +102,13 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
              + "17\tlee\tUser\tclosed\t2026-12-02T01:00:00Z" + t
              # first PRs the owner already commented on (18) or reviewed (19): a late hello would read backwards
              + "18\tmo\tUser\topen\t-" + t
-             + "19\tned\tUser\topen\t-" + t)
+             + "19\tned\tUser\topen\t-" + t
+             # merged weeks ago and never thanked, but just got a comment so it's "recently updated": a thank-you
+             # now would land weeks late, so nothing
+             + "20\tola\tUser\tclosed\t2026-11-10T01:00:00Z" + t)
     env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", REPO="connabyss/bite",
                OWNER_LOGIN="connabyss", EASY="E", GUIDE="G", DISCUSS="D", AUTO="auto", NAME="Bite",
-               RELEASE_NOTE="Next release.", PLAYGROUND="^playground/",
+               RELEASE_NOTE="Next release.", PLAYGROUND="^playground/", SINCE="2026-12-01T12:00:00Z",
                FAKE_PULLS=pulls, FAKE_LOG=str(log))
     subprocess.run(["bash", "-c", PR_SCRIPT], env=env, check=True, capture_output=True, text=True)
     posts = log.read_text(encoding="utf-8").split("===\n")[:-1]
