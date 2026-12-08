@@ -80,3 +80,16 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "v${{ needs.draft.outputs.version }}"
+
+  # Same reason: start the Docs Keeper by name, so docs that pin the old version get one fix PR right away.
+  docs:
+    needs: draft
+    if: needs.draft.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write  # to start the docs keeper
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs-keeper.yml --repo "$GITHUB_REPOSITORY" --ref main

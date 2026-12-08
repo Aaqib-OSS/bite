@@ -1,0 +1,44 @@
+{
+  "repo_url": "https://github.com/connabyss/bite",
+  "docs": [
+    "*.md",
+    "docs/**/*.md",
+    "plugin/**/*.md",
+    "plugin-live/**/*.md",
+    "skills/**/*.md"
+  ],
+  "skip": [
+    "CHANGELOG.md",
+    "evidence/**",
+    "SCOREBOARD.md",
+    "CASES.md"
+  ],
+  "versions": [
+    {
+      "source": "pyproject.toml",
+      "patterns": [
+        "connabyss/bite@v(\\d+\\.\\d+\\.\\d+)",
+        "bite_check-(\\d+\\.\\d+\\.\\d+)-py3",
+        "bite-check==(\\d+\\.\\d+\\.\\d+)"
+      ]
+    }
+  ],
+  "cli": [
+    {
+      "commands": [
+        "bite",
+        "python -m bite_check",
+        "python recent.py"
+      ],
+      "sources": [
+        "*.py"
+      ]
+    }
+  ],
+  "run": {},
+  "external_links": false,
+  "ignore": [
+    "^#(a11y|audio|blog|bug|business|code|content|data|design|doc|eventOrganizing|example|financial|fundingFinding|ideas|infra|maintenance|mentoring|platform|plugin|projectManagement|promotion|question|research|review|security|talk|test|tool|translation|tutorial|userTesting|video)-[A-Za-z0-9-]+$",
+    ".github/workflows/bite-badge.yml"
+  ]
+}
