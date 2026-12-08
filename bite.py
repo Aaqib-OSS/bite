@@ -121,6 +121,10 @@ class Config:
         self.retries = int(g.get("retries_per_job", "2") or 0)
         self.mutants = int(g.get("planted_bugs", "4") or 0)
         self.mutant_seconds = int(g.get("planted_bugs_seconds", "300") or 300)
+        # The live check's small breaks in the changed lines (mutate.py): on unless mutate = off.
+        self.mutate = g.get("mutate", "on").strip().lower() not in ("off", "no", "false", "0")
+        self.mutate_max = int(g.get("mutate_max", "8") or 0)
+        self.mutate_seconds = float(g.get("mutate_seconds", "120") or 120)
         self.repeats = int(g.get("repeat_runs", "0") or 0)
         self.ok_codes = {int(x) for x in _list(g.get("ok_exit_codes", "0")) if x.strip().lstrip("-").isdigit()} or {0}
         self.day_budget = float(g.get("budget_per_day_usd", "0") or 0)
@@ -684,7 +688,7 @@ class HeavyLock:
 def locked_run(cfg: Config, cmd: str, cwd: Path, lane: str = ""):
     """run_cmd under the lane lock (if configured), with the watchdog timeout."""
     lock = HeavyLock(cfg.lock_dir, lane or cfg.lane, cfg.test_timeout)
-    why = lock.acquire(cfg.test_timeout)
+    why = lock.acquire(getattr(cfg, "lane_wait", 0) or cfg.test_timeout)  # lane_wait: a shorter wait (mutate.py)
     if why:
         return None, f"not run: {why}"
     try:

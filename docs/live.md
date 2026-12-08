@@ -32,6 +32,30 @@ Bite ⚠️ the tests that came with this change (test_cart.py) don't notice it:
 they still pass. The "fixed" isn't proven yet.
 ```
 
+### Small breaks in the lines that changed
+
+A test noticing the whole change going missing doesn't mean every line of it is tested. So when a test noticed,
+Bite goes one step further, free and with no AI: it makes a few small breaks in just the lines the change touched
+(`<` to `<=`, `and` to `or`, `True` to `False`, `+` to `-`, `0` to `1`), one at a time, and runs your tests on each.
+This is mutation testing, but only on the diff, so it takes seconds, not hours. A break your tests still pass with
+is a changed line no test pins down, and Claude is sent back once to tighten a test, the same as when no test
+noticed:
+
+```
+Bite ⚠️ a test noticed the change to cart.py as a whole (with it taken out, a test failed). But 1 of 7 small
+breaks in the lines you changed got past the tests: cart.py:2 `0` to `1`. No test pins those lines down yet.
+```
+
+The tests that noticed the whole change run first on each break, so most breaks take a second or two. The
+time limit covers the test runs too: a run still going when time is up is stopped and not counted. Settings in
+`.bite.ini`: `mutate_max = 8` (breaks per check), `mutate_seconds = 120` (time per check), `mutate = off` (none).
+`bite live --no-mutate` skips them once. A break that can't change what the code does (the two versions are the
+same for every input) can be kept out with a `no mutate` comment on its line (`# pragma: no mutate`, the spelling
+mutmut uses, works too). The comment keeps every break on that line out, not just one, so put it only on a
+line where none of them matter. A break that stops the code from loading (Python that won't parse, a compile error)
+isn't counted. It works on Python (from its real tokens) and, more carefully, on JavaScript, TypeScript, Go, Rust,
+Java, C# and Kotlin lines, with strings and comments left alone.
+
 Without the plugin, run `bite live` yourself after a change, or `bite live --hook` from any tool that runs a
 command when the AI stops (it reads Claude Code's Stop hook JSON).
 
@@ -60,5 +84,5 @@ shows it). The tool checks the folder Bite was started in; the AI can pass `fold
 (for example `main`) to check a whole branch, not just what changed since the last commit.
 
 An AI that can run commands but takes no MCP servers can run `bite live` itself: it prints the same answer and
-exits with 1 when no test noticed the change. Put a line like "After you fix a bug, run `bite live` before you
+exits with 1 when no test noticed the change or a small break got past the tests. Put a line like "After you fix a bug, run `bite live` before you
 say it's fixed" in its rules file (AGENTS.md, .cursorrules, .github/copilot-instructions.md).

@@ -39,17 +39,21 @@ bite live
 ```
 
 It checks the changes since the last commit, committed or not. To check a whole branch, use
-`bite live --since main`. It takes about twice as long as one test run.
+`bite live --since main`. It takes about twice as long as one test run. When a test noticed, Bite then makes a few
+small breaks in just the lines you changed (`<` to `<=`, `and` to `or`, `+` to `-`), one at a time, and runs the
+tests on each: at most 8 breaks, all within 2 minutes. `bite live --no-mutate` skips them.
 
 | Bite says | What it means | What you do |
 |---|---|---|
 | ✅ a test noticed | With your change out, a test failed. The fix is guarded. | Tell the user, and name the test. |
 | ⚠️ no test noticed | The tests pass with or without your change. | Add a test that fails without your change and passes with it. Run `bite live` again. |
+| ⚠️ ... small breaks in the lines you changed got past the tests | A test noticed the change as a whole, but not these small breaks in its lines (listed by file:line; a long list ends with "and N more"). | Add or tighten a test so each break makes it fail. If a break can't change what the code does, tell the user, or mark the line with a `no mutate` comment (it keeps every break on that line out, so only mark a line where none matter). Run `bite live` again. |
 | ⚠️ the tests that came with this change don't notice it | Your new test passes even with the fix taken out, so it tests nothing the fix did. | Make the test check the behavior the fix changed. Run `bite live` again. |
 | couldn't check | Something stopped the check, for example the tests already fail with your change in. | This is not a pass. Tell the user the reason. |
 | nothing to check | No code the tests run has changed. | Say so. Don't claim it was checked. |
 
-`bite live` exits with 1 only when no test noticed the change, so a script can use it as a gate.
+`bite live` exits with 1 only when no test noticed the change or a small break got past the tests, so a script can
+use it as a gate.
 
 ## Rules
 

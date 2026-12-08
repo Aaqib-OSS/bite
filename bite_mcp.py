@@ -31,7 +31,10 @@ TOOL = {
         "Call this after you change code to fix a bug, before you tell the user it's fixed. Bite takes your "
         "change back out of a copy of the project and runs the project's tests: once with the change in, once "
         "without. Free, needs no key, never touches the user's files. Takes about twice as long as the tests do. "
-        "The answer is one of: a test noticed (done); no test noticed (add a test that fails without your change "
+        "When a test notices, Bite then makes up to 8 small breaks in just the lines you changed (2 minutes at "
+        "most) and runs the tests on each: if some get past the tests, add or tighten a test until each break "
+        "makes it fail. The answer is one of: a test noticed (done); no test noticed (add a test that fails "
+        "without your change "
         "and passes with it, then call this again); couldn't check, with the reason, such as the tests already "
         "failing with your change in (not a pass: tell the user); or nothing to check (no code the tests run "
         "changed). To ask about an earlier fix in plain words, without knowing its commit, use ask_bite instead."),
@@ -42,6 +45,10 @@ TOOL = {
                        "description": "Path to the project you changed: its top folder or any folder inside its git "
                                       "repository, for example \"/home/me/project\". Leave it out to use the folder "
                                       "Bite was started in."},
+            "mutate": {"type": "boolean",
+                       "description": "When a test notices your change, Bite also makes a few small breaks in just "
+                                      "the lines you changed (like < to <=), one at a time, and reports any the tests "
+                                      "still pass with. On unless you pass false; it adds a few test runs."},
             "since": {"type": "string",
                       "description": "A commit id or branch name, for example main to check a whole branch's "
                                      "changes. Bite checks everything that changed since then, committed or not. "
@@ -128,9 +135,9 @@ def check_fix(args: dict) -> tuple:
     since = args.get("since") or "HEAD"
     if repo.git(root, "rev-parse", "--verify", "-q", f"{since}^{{commit}}") is None:
         return (f"Bite: {since} isn't a commit or branch in {root}.", True)
-    r = live.check(root, since)
+    r = live.check(root, since, breaks=args.get("mutate") is not False)
     text = live.say(r)
-    if r["status"] in ("unguarded", "tests_blind"):
+    if r["status"] in ("unguarded", "tests_blind", "survivors"):
         text += "\n\n" + live.send_back(r) + " Then call check_fix again."
     elif r["status"] == "cant":
         text += " This isn't a pass: tell the user Bite couldn't check it, and why."

@@ -93,7 +93,7 @@ def test_anything_printed_during_a_check_stays_off_the_json(tmp_path):
     into the replies: the noise goes to stderr."""
     root = make(tmp_path)
     noisy = ("import os, sys; sys.path.insert(0, sys.argv[1]); import live, bite_mcp\n"
-             "def check(root, base):\n"
+             "def check(root, base, **kw):\n"
              "    print('noise'); sys.stdout.flush(); os.write(1, b'raw noise\\n')\n"
              "    return {'status': 'nothing'}\n"
              "live.check = check\n"

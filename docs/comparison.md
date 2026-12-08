@@ -21,7 +21,10 @@ All three help answer "are my tests any good?". They answer different parts of i
   matter. Its docs list ways to cut that noise: comments that skip lines or blocks, and a type checker that filters
   out changes. Many changes means many test runs.
 - **Bite:** it takes out a whole fix at once, so "a test noticed" means some test caught the fix going missing, not
-  that every line of it is tested. It only looks at recent commits, not at code nobody changed lately.
+  that every line of it is tested. The live check (`bite live`, the Claude Code hook and the MCP tool) closes part
+  of that gap: when a test noticed, it makes up to 8 mutmut-style small breaks in just the changed lines and
+  reports any the tests still pass with ([how](https://github.com/connabyss/bite/blob/main/docs/live.md#small-breaks-in-the-lines-that-changed)).
+  It only looks at recent changes, not at code nobody changed lately.
 
 ## When to use which
 
