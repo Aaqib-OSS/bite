@@ -1,0 +1,97 @@
+name: room issue
+
+# The Machine Room (connabyss/connabyss, room.yml) starts this when one of this repo's robots (a scheduled
+# workflow) is broken. It files ONE starter issue about it, unless an issue already covers it: one it filed before,
+# an open issue with the workflow's own label (the fuzzer files "fuzz" issues), or any open issue or pull request
+# that names the workflow file. At most 2 open Machine Room issues at a time. Uses only this repo's own token.
+on:
+  workflow_dispatch:
+    inputs:
+      robot:
+        description: "owner/repo/.github/workflows/file.yml"
+        required: true
+      name:
+        description: "The robot's plain name"
+        required: true
+      what:
+        description: "What it does, in a few words"
+        required: false
+      run:
+        description: "Link to the failed run"
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: room-issue
+  cancel-in-progress: false
+  queue: max   # keep every waiting dispatch, one at a time
+
+jobs:
+  file:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: File a starter issue, unless one already covers it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ROBOT: ${{ inputs.robot }}
+          NAME: ${{ inputs.name }}
+          WHAT: ${{ inputs.what }}
+          RUN: ${{ inputs.run }}
+        run: |
+          set -euo pipefail
+          # Only a workflow of this repo, named the way room.py names it.
+          case "$ROBOT" in "$REPO"/.github/workflows/*) ;; *) echo "not one of this repo's workflows: $ROBOT"; exit 1;; esac
+          FILE="${ROBOT#"$REPO"/}"
+          BASE="$(basename "$FILE")"
+          STEM="${BASE%.*}"
+          # [[ =~ ]] matches the whole value (grep would match any one line of it)
+          [[ "$BASE" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]] || { echo "odd file name: $BASE"; exit 1; }
+          # The whole robot name is literal: this repo, .github/workflows/, one plain file name. Nothing else gets
+          # into the marker, the jq filter or the issue text.
+          [ "$FILE" = ".github/workflows/$BASE" ] || { echo "odd robot: $ROBOT"; exit 1; }
+          RUNS="^https://github\.com/${REPO//./\\.}/actions/runs/[0-9]+$"
+          if [ -n "$RUN" ] && ! [[ "$RUN" =~ $RUNS ]]; then
+            echo "odd run link: $RUN"; exit 1
+          fi
+          NAME="$(printf '%s' "$NAME" | tr -cd 'A-Za-z0-9 ./_()-' | cut -c1-60)"
+          WHAT="$(printf '%s' "$WHAT" | tr -cd "A-Za-z0-9 ,./_()'-" | cut -c1-120)"
+          MARK="machine-room:$ROBOT"
+
+          # A failed read stops the run (set -e): never file because a check could not look.
+          mine="$(gh issue list --repo "$REPO" --label machine-room --state open --limit 50 --json number,body \
+            --jq "[.[] | select(.body | contains(\"$MARK\"))] | length")"
+          if [ "$mine" != "0" ]; then echo "already filed for $BASE"; exit 0; fi
+          own="$(gh issue list --repo "$REPO" --label "$STEM" --state open --limit 5 --json number --jq length)"
+          if [ "$own" != "0" ]; then echo "an open \"$STEM\" issue already covers it"; exit 0; fi
+          named="$(gh api -X GET search/issues -f q="repo:$REPO is:open \"$BASE\"" \
+            --jq 'if .incomplete_results then "incomplete" else (.total_count | tostring) end')"
+          if [ "$named" = "incomplete" ]; then echo "search for $BASE came back incomplete: not filing"; exit 1; fi
+          if [ "$named" != "0" ]; then echo "an open issue or pull request already names $BASE"; exit 0; fi
+          open="$(gh issue list --repo "$REPO" --label machine-room --state open --limit 50 --json number --jq length)"
+          if [ "$open" -ge 2 ]; then echo "2 Machine Room issues are already open: not filing another"; exit 0; fi
+
+          gh label create machine-room --repo "$REPO" --color 0c2c1f \
+            --description "A robot in the Machine Room is broken: connabyss.github.io/room" 2>/dev/null || true
+          {
+            echo "One of this repo's robots is broken: **$NAME**, the scheduled workflow \`$FILE\`${WHAT:+, which $WHAT}."
+            echo
+            if [ -n "$RUN" ]; then echo "Its last run failed: $RUN"; else echo "Its last run failed (see the Actions tab)."; fi
+            echo
+            echo "**A good first fix.** How to start:"
+            echo "1. Open the run above and click the red step. The first error line is usually the whole story."
+            echo "2. Read \`$FILE\`: the comment at its top says what it's for."
+            echo "3. Run the same command on your own computer if you can, and make it pass."
+            echo "4. Open a pull request. When the robot's next run is green, the [Machine Room](https://connabyss.github.io/room/) shows it fixed, with your name."
+            echo
+            echo "Comment here first to say you're taking it."
+            echo
+            echo "<sub>Filed by the Machine Room, a script with no AI in it. It files at most one issue per broken robot.</sub>"
+            echo "<!-- $MARK -->"
+          } > body.md
+          gh issue create --repo "$REPO" --title "Fix the $NAME robot ($BASE fails)" --body-file body.md \
+            --label machine-room --label "good first issue"

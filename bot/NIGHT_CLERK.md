@@ -41,7 +41,7 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
    https://github.com/settings/apps/new?name=night-clerk-bite&description=Keeps%20the%20ledger%20after%20hours.%20A%20bot%20on%20CH%27s%20PC.&url=https://github.com/connabyss/bite/blob/main/bot/NIGHT_CLERK.md&public=false&webhook_active=false&issues=write&pull_requests=write&contents=read&metadata=read
 2. On the app's page: note the **App ID**, then **Generate a private key**. A .pem file downloads.
 3. **Install App**, pick **Only select repositories**, choose `connabyss/bite`, `connabyss/trawl` and `connabyss/past-forever`.
-4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
+4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
    `night_clerk.example.json` with the App ID) in one folder, e.g. `Desktop\night-clerk`.
 5. Start LM Studio's server with the model (StartQwen.bat does it), then `python night_clerk.py`.
 6. After the first digest opens **The Night Ledger** issue, pin it once on GitHub.
@@ -160,3 +160,16 @@ known ("run by the house"), not just claimed.
 - Off switch: a file named `SIEGE_OFF` next to the bot, or `"siege": false` in `jobs`.
 - Try it without opening anything: `python siege_house.py` prints tonight's attacks.
 
+
+## The a(13) hunt's counter (job `hunt`)
+
+The Trawl a(13) hunt runs on this PC (its folder goes in `hunt_dir`) and leaves a receipt for every chunk it finishes.
+Every `hunt_every_minutes` (30), Night Clerk reads those files and edits one comment on one issue in connabyss/trawl
+("Hunting a(13): live log", label `a13-hunt`, opened once) with how many chunks are done and how far up no a(13) was
+found. The [Machine Room](https://connabyss.github.io/room/) draws it, and it only trusts comments by Night Clerk.
+
+- It never posts what a chunk found. If a chunk printed an answer, or ANSWER.txt exists, it stops posting: a find is
+  checked by hand first and goes public only with the maintainer's OK.
+- It reads files only; it never touches the hunt's process.
+- Off switch: a file named `HUNT_POST_OFF` next to the bot, or `"hunt": false` in `jobs`.
+- Try it without posting: `python hunt_status.py <hunt folder>` prints the comment.
