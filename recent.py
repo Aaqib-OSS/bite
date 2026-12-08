@@ -3686,8 +3686,10 @@ def main(argv=None):
     if red.get("head") is not None:
         left = [c for c in todo if not c.get("undo")]
         print(f"\nYour tests already fail before Bite changes anything, on the newest commit too ({red['head']}).\n"
-              f"Bite stopped here instead of checking the other {len(left)}: every check would fail the same way. Fix "
-              "the tests first. If they pass on your own computer, Bite may be running them differently: set "
+              f"Bite stopped here instead of checking the other {len(left)}: every check would fail the same way. "
+              + ("Install what's missing first, then run Bite again. " if "isn't installed" in red["head"] else
+                 "Fix the tests first. ")
+              + "If they pass on your own computer, Bite may be running them differently: set "
               f"test_command in .bite.ini ({SETUP_LINK}). Bite ran: {bite.tests_cmd(cfg)}", flush=True)
         todo = [c for c in todo if c.get("undo")]
         free = [c for c in free if c.get("undo")]
