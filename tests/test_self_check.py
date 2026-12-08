@@ -18,13 +18,16 @@ a = sys.argv[1:]
 method, path = a[a.index("-X") + 1], a[a.index("-X") + 2]
 body = json.loads(sys.stdin.read()) if "--input" in a else None
 with open(os.environ["GH_LOG"], "a", encoding="utf-8") as f:
-    f.write(json.dumps([method, path, body]) + "\n")
+    f.write(json.dumps([method, path, body, os.environ.get("GH_TOKEN")]) + "\n")
 fail = os.environ.get("GH_FAIL", "")
 if fail and fail in f"{method} {path}":
     print("HTTP 403: GitHub Actions is not permitted to create or approve pull requests.")
     sys.exit(1)
 if method == "GET" and "/issues?" in path:
-    print(json.dumps(json.loads(os.environ.get("GH_ISSUES", "[]"))))
+    from urllib.parse import unquote
+    who = unquote(path.split("creator=")[1].split("&")[0]) if "creator=" in path else None
+    print(json.dumps([i for i in json.loads(os.environ.get("GH_ISSUES", "[]"))
+                      if who is None or i.get("user", {}).get("login", "github-actions[bot]") == who]))
 elif method == "GET" and "/pulls?" in path:
     print(os.environ.get("GH_PULLS", "[]"))
 elif method == "POST" and path.endswith("/issues"):
@@ -102,7 +105,8 @@ def run(tmp_path, report=REPORT, test=True, existing=False, written=NOTICES, **e
              GITHUB_SHA="mainsha", **env)
     r = subprocess.run([sys.executable, str(KIT / "bot" / "self_check.py")], cwd=work, env=e, capture_output=True,
                        text=True)
-    calls = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    calls = [json.loads(ln)[:3] for ln in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    run.tokens = [json.loads(ln)[1:4:2] for ln in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
     return r, calls
 
 
@@ -235,3 +239,27 @@ def test_when_the_code_has_moved_on_it_asks_at_the_gaps_own_commit(tmp_path):
         assert self_check.notices(S, "test_bite_claim.py", "def test_nothing():\n    pass\n")[0] is False
     finally:
         os.chdir(cwd)
+
+
+def test_opened_as_the_bots_app_it_starts_no_checks_by_name(tmp_path):
+    # The app's pull request starts its checks like anyone's; runs started by name wouldn't count anyway.
+    r, calls = run(tmp_path, BOTS_APP="true")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert posted(calls, "/pulls")["head"] == "bite/self-check-70"
+    assert not [p for m, p, b in calls if p.endswith("/dispatches")]
+
+
+def test_a_gap_the_bots_app_already_reported_is_not_reported_again(tmp_path):
+    mine = [{"number": 60, "state": "closed", "body": OLD, "user": {"login": "connabyss-bots[bot]"}}]
+    r, calls = run(tmp_path, GH_ISSUES=json.dumps(mine), BOTS_APP_LOGIN="connabyss-bots[bot]")
+    assert r.returncode == 0 and "Nothing new" in r.stdout
+    assert not [c for c in calls if c[0] == "POST"]
+
+
+def test_the_status_is_posted_with_the_workflows_token_and_the_written_test_gets_none(tmp_path):
+    probe = NOTICES + "\n\ndef test_no_token():\n    import os\n    assert not os.environ.get('GH_TOKEN')\n"
+    r, calls = run(tmp_path, written=probe, GH_TOKEN="apptoken", STATUS_TOKEN="worktoken", BOTS_APP="true")
+    assert r.returncode == 0, r.stdout + r.stderr
+    tokens = dict(run.tokens)
+    assert tokens["repos/o/bite/statuses/newcommit"] == "worktoken"  # the app has no statuses permission
+    assert tokens["repos/o/bite/pulls"] == "apptoken"

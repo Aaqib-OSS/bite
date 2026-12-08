@@ -555,17 +555,22 @@ def publish_pr(repo, sha, base, owner, fixes, root):
         head = gh(f"repos/{repo}/commits/{state['head']['sha']}")
         msg = (head.get("commit") or {}).get("message") or ""
         carries = f"Docs-Keeper-Fixes: {tag}" in msg and f"Docs-Keeper-Lines: {exact}" in msg
+        if os.environ.get("KEEPER_BOT_LOGIN") and f"Docs-Keeper-By: {os.environ['KEEPER_BOT_LOGIN']}" not in msg:
+            carries = False  # pushed before the bots' app was set up: its checks never start, so the app pushes it again
         if carries and state.get("mergeable") is True:  # the head has these fixes and no conflict: keep it
             ensure_checks(repo, state["head"]["sha"])
             print(f"#{open_pr['number']} already has these fixes.")
             return
     files = sorted({f["file"] for f in fixes})
-    git("config", "user.name", "github-actions[bot]", cwd=root)
-    git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com", cwd=root)
+    bot = os.environ.get("KEEPER_BOT_LOGIN", "")
+    git("config", "user.name", bot or "github-actions[bot]", cwd=root)
+    git("config", "user.email", f"{bot}@users.noreply.github.com" if bot
+        else "41898282+github-actions[bot]@users.noreply.github.com", cwd=root)
     git("checkout", "-B", BRANCH, cwd=root)
     git("add", "--", *files, cwd=root)
     git("commit", "-m", f"docs: fix {len(fixes)} stale line{'s' * (len(fixes) != 1)} (Docs Keeper)",
-        "-m", f"Docs-Keeper-Fixes: {tag}\nDocs-Keeper-Lines: {exact}", cwd=root)  # ties the branch head to the fix set it carries
+        "-m", f"Docs-Keeper-Fixes: {tag}\nDocs-Keeper-Lines: {exact}" + (f"\nDocs-Keeper-By: {bot}" if bot else ""),
+        cwd=root)  # ties the branch head to the fix set it carries
     git("push", "--force", "origin", BRANCH, cwd=root)  # the keeper's own branch; it is rebuilt from main each run
     title = f"docs: fix {len(fixes)} stale doc line{'s' * (len(fixes) != 1)} (Docs Keeper)"
     body = (f"{PR_MARK.format(tag)}\nThe Docs Keeper re-checked the docs against the code on `{sha[:7]}` and fixed "
@@ -609,10 +614,17 @@ def ensure_checks(repo, head_sha):
                 print(f"::warning::couldn't start {wf}: {e}")
 
 
+def keeper_logins() -> set[str]:
+    """Who the keeper posts as: the workflow's own token, or the bots' app when it's set up (KEEPER_BOT_LOGIN)."""
+    return {"github-actions[bot]"} | ({os.environ["KEEPER_BOT_LOGIN"]} if os.environ.get("KEEPER_BOT_LOGIN") else set())
+
+
 def publish_issue(repo, sha, owner, report):
     issues = gh(f"repos/{repo}/issues?state=all&labels={LABEL}&per_page=20&sort=created&direction=desc")
-    issues = [i for i in issues if "pull_request" not in i and (i.get("user") or {}).get("login") ==
-              "github-actions[bot]" and "<!-- docs-keeper-" in (i.get("body") or "")]  # only the keeper's own
+    bots = keeper_logins()
+    issues = [i for i in issues if "pull_request" not in i and "<!-- docs-keeper-" in (i.get("body") or "")
+              and ((i.get("user") or {}).get("login") in bots  # only the keeper's own; any bot account counts, so a
+                   or (i.get("user") or {}).get("type") == "Bot")]  # report the app opened stays its own without the app
     open_issue = next((i for i in issues if i["state"] == "open"), None)
     tag = digest(report, ("file", "kind", "text"))
     if not report:

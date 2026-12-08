@@ -43,8 +43,9 @@ def git(*args: str) -> str:
 
 
 def pytest(folder: Path, rel: str) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "STATUS_TOKEN")}
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", rel], cwd=folder,
-                          capture_output=True, text=True, timeout=600)
+                          capture_output=True, text=True, timeout=600, env=env)  # the test Bite wrote gets no token
 
 
 def notices(sha: str, rel: str, test: str, at: str = "HEAD"):
@@ -100,8 +101,13 @@ def next_step(report: str, files: list) -> str:
 
 def reported(repo: str) -> list:
     """Every self-check issue so far, open or closed, so a gap is reported once (GitHub lists pull requests too)."""
-    found = api("GET", f"repos/{repo}/issues?state=all&per_page=100&creator=github-actions%5Bbot%5D") or []
-    return [i for i in found if "pull_request" not in i]
+    found, seen = [], set()
+    for who in ["github-actions[bot]"] + [w for w in os.environ.get("BOTS_APP_LOGIN", "").split() if w]:
+        for i in api("GET", f"repos/{repo}/issues?state=all&per_page=100&creator={quote(who, safe='')}") or []:
+            if "pull_request" not in i and i.get("number") not in seen:  # the bots' app opens them too
+                seen.add(i.get("number"))
+                found.append(i)
+    return found
 
 
 def main() -> int:
@@ -192,12 +198,22 @@ def main() -> int:
               f"approve pull requests\"): {e}")
         return 0
     print(f"Bite opened #{pr} with {it}.")
+    token = os.environ.get("GH_TOKEN")
+    if os.environ.get("STATUS_TOKEN"):  # the workflow's own token posts statuses; the bots' app isn't granted them
+        os.environ["GH_TOKEN"] = os.environ["STATUS_TOKEN"]
     try:  # the same result as a check on the pull request, where a reviewer looks first
         api("POST", f"repos/{repo}/statuses/{commit}", {
             "state": "success", "context": "Bite / own test",
             "description": ("; ".join(f"{Path(where[f]).name} fails when {held[f][0]} is taken out" for f in files))[:140]})
     except RuntimeError as e:
         print(f"::warning::Bite couldn't put its own check on #{pr} (the workflow needs statuses: write): {e}")
+    finally:
+        if token is None:
+            os.environ.pop("GH_TOKEN", None)
+        else:
+            os.environ["GH_TOKEN"] = token
+    if os.environ.get("BOTS_APP") == "true":  # opened as the bots' app: its pull request starts its checks itself
+        return 0
     for wf in ("tests.yml", "bite.yml"):  # main needs both checks; a workflow token's pull request starts neither
         try:  # a workflow_dispatch is the one start a workflow's token may give: the checks main needs then run
             api("POST", f"repos/{repo}/actions/workflows/{wf}/dispatches", {"ref": branch})

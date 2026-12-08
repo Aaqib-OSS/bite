@@ -484,8 +484,42 @@ def test_config_files_in_this_repo_load():
         assert dk.read_version(HERE.parent, rule["source"]), rule["source"]
 
 
+def test_a_pr_pushed_before_the_bots_app_is_pushed_again_by_the_app():
+    tag = dk.digest(FIX, ("file", "old", "new"))
+    pr = [{"number": 7, "state": "open", "body": dk.PR_MARK.format(tag)}]
+    dk.os.environ["KEEPER_BOT_LOGIN"] = "connabyss-bots[bot]"
+    try:
+        old = FakeGitHub(pulls=pr, head_msg=head_of(FIX))  # same fixes, pushed with the workflow token
+        with_fake(old, lambda: dk.publish_pr("me/x", "a" * 40, "main", "me", FIX, Path(".")))
+        mine = FakeGitHub(pulls=pr, head_msg=head_of(FIX) + "\nDocs-Keeper-By: connabyss-bots[bot]")
+        with_fake(mine, lambda: dk.publish_pr("me/x", "a" * 40, "main", "me", FIX, Path(".")))
+    finally:
+        del dk.os.environ["KEEPER_BOT_LOGIN"]
+    pushed = [c[0] for c in old.calls]
+    assert ("git", "push", "--force", "origin", dk.BRANCH) in pushed  # the app's push starts the PR's checks
+    assert ("git", "config", "user.name", "connabyss-bots[bot]") in pushed
+    assert not any(c[0][0] == "git" for c in mine.calls)  # already the app's: left alone
+
+
+def test_the_apps_report_stays_its_own_after_falling_back_to_the_workflow_token():
+    mine = {"number": 3, "state": "open", "user": {"login": "connabyss-bots[bot]", "type": "Bot"},
+            "body": dk.ISSUE_MARK.format("ab") + "\nlist"}
+    fake = FakeGitHub(issues=[mine])  # no KEEPER_BOT_LOGIN: the app's key is gone, the workflow token publishes
+    with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", []))
+    assert any(d and d.get("state") == "closed" for a, d in fake.calls)  # not left open, not duplicated
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
         t()
     print(f"docs keeper: {len(tests)} tests passed")
+
+
+def test_the_report_issue_the_bots_app_opened_is_still_its_own(monkeypatch):
+    monkeypatch.setenv("KEEPER_BOT_LOGIN", "connabyss-bots[bot]")
+    mine = {"number": 3, "state": "open", "user": {"login": "connabyss-bots[bot]"},
+            "body": dk.ISSUE_MARK.format("ab") + "\nlist"}
+    fake = FakeGitHub(issues=[mine])
+    with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", []))
+    assert any(d and d.get("state") == "closed" for a, d in fake.calls)  # nothing left to report: it closes its own

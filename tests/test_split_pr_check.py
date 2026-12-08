@@ -111,7 +111,8 @@ def test_bots_start_every_check_main_needs_and_each_can_be_started():
     """A workflow token's pull request starts no checks, so the Docs Keeper and the self-check start them by name.
     Each one they start must take workflow_dispatch, and both must start the bite check (it's required)."""
     flows = KIT / ".github" / "workflows"
-    keeper = re.search(r"KEEPER_CHECKS: (.+)", (flows / "docs-keeper.yml").read_text(encoding="utf-8")).group(1).split()
+    # Without the bots' app it starts them by name: KEEPER_CHECKS: ${{ <app token empty> && 'tests.yml bite.yml' || '' }}
+    keeper = re.search(r"KEEPER_CHECKS: .*'([\w. ]+)'", (flows / "docs-keeper.yml").read_text(encoding="utf-8")).group(1).split()
     started = set(keeper) | set(re.findall(r'"(\w+\.yml)"', (KIT / "bot" / "self_check.py").read_text(encoding="utf-8")))
     assert "bite.yml" in keeper and {"tests.yml", "bite.yml"} <= started
     for wf in started:
