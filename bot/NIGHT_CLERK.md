@@ -41,7 +41,7 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
    https://github.com/settings/apps/new?name=night-clerk-bite&description=Keeps%20the%20ledger%20after%20hours.%20A%20bot%20on%20CH%27s%20PC.&url=https://github.com/connabyss/bite/blob/main/bot/NIGHT_CLERK.md&public=false&webhook_active=false&issues=write&pull_requests=write&contents=read&metadata=read
 2. On the app's page: note the **App ID**, then **Generate a private key**. A .pem file downloads.
 3. **Install App**, pick **Only select repositories**, choose `connabyss/bite`, `connabyss/trawl` and `connabyss/past-forever`.
-4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
+4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
    `night_clerk.example.json` with the App ID) in one folder, e.g. `Desktop\night-clerk`.
 5. Start LM Studio's server with the model (StartQwen.bat does it), then `python night_clerk.py`.
 6. After the first digest opens **The Night Ledger** issue, pin it once on GitHub.
@@ -177,3 +177,16 @@ found. The [Machine Room](https://connabyss.github.io/room/) draws it, and it on
 - It reads files only; it never touches the hunt's process.
 - Off switch: a file named `HUNT_POST_OFF` next to the bot, or `"hunt": false` in `jobs`.
 - Try it without posting: `python hunt_status.py <hunt folder>` prints the comment.
+
+## Waking skipped workflows (job `wake`)
+
+GitHub drops scheduled runs when it's busy, sometimes for hours. The PC is on all day, so on every full pass Night
+Clerk looks at each workflow listed under `wake` (`{"repo", "workflow", "every_minutes"}`) and, when it has had no
+run of any kind for `every_minutes` and none is going, starts it with workflow_dispatch on the default branch. A run
+GitHub's timer did start counts, so nothing runs twice.
+
+- It needs the app installed on that repo with **Actions: write**. Its token for this job asks for only that.
+- It starts only the listed workflows (they need `workflow_dispatch:` in their `on:`) and nothing else.
+- `every_minutes` is at least 10. Set it a little above the workflow's own schedule (32 for a half-hourly one), so
+  GitHub's timer goes first when it works.
+- Off switch: a file named `WAKE_OFF` next to the bot, or `"wake": false` in `jobs`.

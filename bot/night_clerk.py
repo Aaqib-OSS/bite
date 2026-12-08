@@ -52,6 +52,7 @@ import pf_teammate  # noqa: E402  (lives next to this file)
 import trawl_teammate  # noqa: E402  (lives next to this file)
 import siege_house  # noqa: E402  (lives next to this file)
 import hunt_status  # noqa: E402  (lives next to this file)
+import wake  # noqa: E402  (lives next to this file)
 
 HERE = Path(__file__).resolve().parent
 API = "https://api.github.com"
@@ -78,7 +79,7 @@ DEFAULTS = {
     # so a verdict about code that was just fixed is weighed again within about a minute (0 turns it off)
     "watch_seconds": 60,
     "jobs": {"explain": True, "digest": True, "label": True, "referee": True, "idea": True, "shelf": False, "teammate": False,
-             "trawl_teammate": False, "siege": True, "hunt": False},
+             "trawl_teammate": False, "siege": True, "hunt": False, "wake": False},
     "dry_run": True,
     # the starter shelf runs on the first pass at or after this hour, PC time, with up to shelf_tries model
     # answers per repo per day; it keeps fresh copies of the repos here to check ideas against
@@ -97,6 +98,9 @@ DEFAULTS = {
     # often its comment on connabyss/trawl is updated
     "hunt_dir": "",
     "hunt_every_minutes": 30,
+    # wake.py: workflows to start when GitHub's timer skipped them, as {"repo", "workflow", "every_minutes"};
+    # needs the app installed there with Actions: write
+    "wake": [],
     # only the model the other jobs already keep loaded: asking another one makes LM Studio swap it out on a
     # 12 GB card, and every other job fails until it's back (seen on the first night)
     "siege_models": ["openai/gpt-oss-20b"],
@@ -177,6 +181,7 @@ def write_allowed(method, path):
         ("POST", r"/repos/[^/]+/[^/]+/issues/\d+/labels"),
         ("POST", r"/repos/[^/]+/[^/]+/issues"),
         ("POST", r"/app/installations/\d+/access_tokens"),
+        ("POST", r"/repos/[^/]+/[^/]+/actions/workflows/[A-Za-z0-9._-]+\.ya?ml/dispatches"),
     )
     return any(method == m and re.fullmatch(p, path) for m, p in rules)
 
@@ -254,14 +259,15 @@ def app_jwt(app_id, key_path, now=None):
     return f"{head}.{body}.{b64(sig)}"
 
 
-def install_token(cfg, repo):
+def install_token(cfg, repo, permissions=None):
     """A one-hour token for one repo, asked for with the smallest permissions the jobs need."""
     app = GitHub(app_jwt(cfg["app_id"], HERE / cfg["key_file"]), scheme="Bearer")
     inst = app.get(f"/repos/{repo}/installation")
     tok = app.post(f"/app/installations/{inst['id']}/access_tokens", {
         "repositories": [repo.split("/")[1]],
         # GitHub refuses a comment on a pull request without Pull requests: write, even through the issues API
-        "permissions": {"issues": "write", "pull_requests": "write", "contents": "read", "metadata": "read"},
+        "permissions": permissions or {"issues": "write", "pull_requests": "write", "contents": "read",
+                                       "metadata": "read"},
     })
     return GitHub(tok["token"])
 
@@ -1146,6 +1152,14 @@ def run_repos(cfg, brain, state, now, log, token_for=None, quick=False):
             forget(repo)
 
 
+def cached(tokens, key, make, now=None):
+    """A client from the cache, or a fresh one when it's 50 minutes old or GitHub turned it down (401)."""
+    now = time.time() if now is None else now
+    if key not in tokens or tokens[key][0] < now or getattr(tokens[key][1], "rejected", False):
+        tokens[key] = (now + 3000, make())
+    return tokens[key][1]
+
+
 def heartbeat(cfg, opener=None):
     """Best effort "still here" to heartbeat_url after a full pass. Never raises: a missed beat is the alarm."""
     url = cfg.get("heartbeat_url")
@@ -1208,6 +1222,9 @@ def main(argv=None):
 
     token_for.forget = lambda repo: tokens.pop(repo, None)
 
+    def wake_token(repo):  # only Actions: write, only for the workflows wake.py starts
+        return cached(tokens, ("wake", repo), lambda: install_token(cfg, repo, {"actions": "write", "metadata": "read"}))
+
     next_full = 0.0
     while True:
         now = time.time()
@@ -1218,6 +1235,8 @@ def main(argv=None):
         # no state, so a fresh start time each pass would skip everything that came in between
         state = load_state(state_path, started)
         run_repos(cfg, brain, state, now, log, token_for=token_for, quick=quick)
+        if not quick:
+            wake.run(cfg, state, now, log, wake_token)
         if not cfg["dry_run"]:
             save_state(state_path, state)  # a dry run remembers nothing, so going live posts everything it showed
         if not quick and not cfg["dry_run"]:
