@@ -22,7 +22,8 @@ class GH:
     """A fake GitHub with one pull request, its checks and reviews, and doorbell issues."""
 
     def __init__(self, **over):
-        self.pr = {"state": "open", "merged": False, "draft": False, "head": {"sha": SHA}, "mergeable_state": "clean"}
+        self.pr = {"state": "open", "merged": False, "draft": False, "head": {"sha": SHA}, "base": {"ref": "main"},
+                   "mergeable_state": "clean"}
         self.pr.update(over.pop("pr", {}))
         self.runs = over.pop("runs", [{"name": "tests", "status": "completed", "conclusion": "success"}])
         self.reviews = over.pop("reviews", [{"user": {"login": "coderabbitai[bot]"}, "commit_id": SHA}])
@@ -315,3 +316,71 @@ def test_left_over_log_lines_never_land_on_a_different_issue(tmp_path, monkeypat
     ns.run(_pending_cfg(number=9), state, NOW, logs.append, lambda r: gh, clock=lambda: NOW)
     assert all("375" not in line for batch in sent for line in batch)
     assert state["night_shift"]["pending"] == [] and any("dropped 1 log line" in x for x in logs)
+
+
+def test_a_retargeted_pull_request_waits(tmp_path, monkeypatch):
+    # same head commit, different branch: not the diff Claude checked
+    handoff(tmp_path)
+    gh = GH(pr={"base": {"ref": "release"}})
+    logs, _ = go(gh, tmp_path, monkeypatch)
+    assert merges(gh) == [] and any("now targets 'release', not 'main'" in x for x in logs)
+
+
+def test_a_handoff_issue_too_long_to_read_merges_nothing(tmp_path, monkeypatch):
+    class Long(GH):
+        def pages(self, path, limit=10):
+            if path.endswith("/5/comments"):
+                old = {"body": f"{ns.HANDOFF_MARK}\n```json\n" + json.dumps(
+                    {"until": ns.iso(NOW + 3600), "merge": [ITEM]}) + "\n```", "user": {"login": "connabyss"}}
+                return [old] + [{"body": "chatter", "user": {"login": "someone"}}] * (limit * 100 - 1)
+            return super().pages(path, limit)
+
+    monkeypatch.setattr(ns, "HERE", tmp_path)
+    gh, logs = Long(), []
+    ns.run({"jobs": {"night_shift": True}, "dry_run": False, "night_shift_issue": {"repo": "connabyss/bite", "number": 5}},
+           {}, NOW, logs.append, lambda r: gh, clock=lambda: NOW)
+    assert merges(gh) == [] and any("more comments than night shift reads" in x for x in logs)
+
+
+def test_issue_work_uses_the_normal_token_not_the_merge_one(tmp_path, monkeypatch):
+    handoff(tmp_path, holds=["connabyss/bite"])
+    merge_gh, issue_gh = GH(), GH(doorbell=[{"number": 7}])
+    monkeypatch.setattr(ns, "HERE", tmp_path)
+    cfg = {"jobs": {"night_shift": True}, "dry_run": False, "night_shift_issue": {"repo": "connabyss/bite", "number": 5}}
+    ns.run(cfg, {}, NOW, lambda m: None, lambda r: merge_gh, clock=lambda: NOW, issue_token_for=lambda r: issue_gh)
+    assert [c[0] for c in merge_gh.calls] == ["PUT"]
+    assert merges(issue_gh) == [] and {c[1] for c in issue_gh.calls} == {
+        "/repos/connabyss/bite/issues/7/comments", "/repos/connabyss/bite/issues/5/comments"}
+    assert "issues" not in ns.PERMISSIONS
+
+
+def test_the_log_is_only_ever_night_clerks_own_comment(tmp_path, monkeypatch):
+    other = {"id": 99, "body": f"old\n\n{ns.LOG_MARK}", "user": {"login": "some-other-app[bot]", "type": "Bot"}}
+    gh = GH(comments={5: [other]})
+    ns.write_log({"night_shift_issue": {"repo": "connabyss/bite", "number": 5}}, lambda r: ns.MergeOnly(gh, {}),
+                 ["merged x"], NOW, False)
+    assert [(c[0], c[1]) for c in gh.calls] == [("POST", "/repos/connabyss/bite/issues/5/comments")]
+
+
+def test_night_clerk_wires_the_normal_token_to_issue_work_and_renews_it_after_a_401(monkeypatch):
+    made, seen = [], {}
+
+    class Client:
+        def __init__(self, perms):
+            self.perms, self.rejected = perms, False
+
+    def make(cfg, repo, permissions=None):
+        made.append(permissions)
+        return Client(permissions)
+
+    def fake_run(cfg, state, now, log, token_for, clock=None, issue_token_for=None):
+        seen["merge"], seen["issues"] = token_for("connabyss/bite"), issue_token_for("connabyss/bite")
+        seen["issue_for"] = issue_token_for
+
+    monkeypatch.setattr(night_clerk.night_shift, "run", fake_run)
+    tokens = {}
+    night_clerk.run_night_shift({}, {}, NOW, lambda m: None, tokens, make=make)
+    assert seen["merge"].perms == ns.PERMISSIONS and seen["merge"].extra_rules
+    assert seen["issues"].perms is None and not hasattr(seen["issues"], "extra_rules")
+    seen["issues"].rejected = True  # GitHub said 401
+    assert seen["issue_for"]("connabyss/bite") is not seen["issues"] and len(made) == 3

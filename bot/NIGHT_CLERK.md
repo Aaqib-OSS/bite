@@ -250,12 +250,16 @@ comment on the issue in `"night_shift_issue": {"repo": "...", "number": N}` that
 
 ```json
 {"until": "2026-12-10T12:00:00Z",
- "merge": [{"repo": "connabyss/bite", "pr": 375, "sha": "<40-character head commit>"}],
+ "merge": [{"repo": "connabyss/bite", "pr": 375, "sha": "<40-character head commit>", "base": "main"}],
  "holding_reply_repos": ["connabyss/bite"]}
 ```
 
 Only a comment by the repo's owner counts; anyone else's is ignored. A handoff past `until` does nothing, and the off switch and `until` are checked again right before each merge or
 reply, so stopping it stops the next write. Repo names are compared without case, like GitHub does.
+`base` (default `main`) is the branch Claude checked it against: a pull request retargeted since waits. An issue
+with more than 1,000 comments can't be read to its newest handoff, so the night shift does nothing there: start a
+fresh handoff issue. Only the merge uses the Contents: write token; the handoff, the log (only Night Clerk's own
+comment) and holding replies use the bot's normal token.
 
 - Turn it on: give the Night Clerk app **Contents: write** (the merge needs it; the other jobs still ask for read
   only) and **Checks: read** (to see every check), accept the new permissions on the installation, then set `"night_shift": true` in `jobs` and `night_shift_issue`, and go live (`"dry_run": false`). In dry run

@@ -1207,6 +1207,24 @@ def cached(tokens, key, make, now=None):
     return tokens[key][1]
 
 
+def run_night_shift(cfg, state, now, log, tokens, make=None):
+    """The night shift's two clients: the merge one (night_shift.PERMISSIONS, may PUT a merge and nothing else new)
+    and the normal one for the handoff issue, the log and holding replies. Each is cached and replaced after a 401."""
+    make = make or install_token
+
+    def shift_token(repo):  # the only client that may merge, and night_shift.py lets it merge only what's handed off
+        def fresh():
+            gh = make(cfg, repo, night_shift.PERMISSIONS)
+            gh.extra_rules = (("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/merge"),)
+            return gh
+        return cached(tokens, ("night_shift", repo), fresh)
+
+    def issue_token(repo):  # the bot's normal rights; its own cache key, so a 401 here gets a new one next time
+        return cached(tokens, ("night_shift_issues", repo), lambda: make(cfg, repo))
+
+    return night_shift.run(cfg, state, now, log, shift_token, issue_token_for=issue_token)
+
+
 def heartbeat(cfg, opener=None):
     """Best effort "still here" to heartbeat_url after a full pass. Never raises: a missed beat is the alarm."""
     url = cfg.get("heartbeat_url")
@@ -1274,13 +1292,6 @@ def main(argv=None):
     def wake_token(repo):  # only Actions: write, only for the workflows wake.py starts
         return cached(tokens, ("wake", repo), lambda: install_token(cfg, repo, {"actions": "write", "metadata": "read"}))
 
-    def shift_token(repo):  # the only client that may merge, and night_shift.py lets it merge only what's handed off
-        def make():
-            gh = install_token(cfg, repo, night_shift.PERMISSIONS)
-            gh.extra_rules = (("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/merge"),)
-            return gh
-        return cached(tokens, ("night_shift", repo), make)
-
     next_full = 0.0
     while True:
         now = time.time()
@@ -1293,7 +1304,7 @@ def main(argv=None):
         run_repos(cfg, brain, state, now, log, token_for=token_for, quick=quick)
         if not quick:
             wake.run(cfg, state, now, log, wake_token)
-            night_shift.run(cfg, state, now, log, shift_token)
+            run_night_shift(cfg, state, now, log, tokens)
         if not cfg["dry_run"]:
             save_state(state_path, state)  # a dry run remembers nothing, so going live posts everything it showed
         if not quick and not cfg["dry_run"]:

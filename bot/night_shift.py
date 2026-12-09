@@ -16,7 +16,8 @@ The handoff: night_shift.json next to this file, or (so Claude can write it from
 the owner on the handoff issue that holds the line <!-- night-shift:handoff --> and one ```json block:
 
     {"until": "2026-12-10T12:00:00Z",
-     "merge": [{"repo": "connabyss/bite", "pr": 375, "sha": "<the head commit Claude checked>", "why": "..."}],
+     "merge": [{"repo": "connabyss/bite", "pr": 375, "sha": "<the head commit Claude checked>", "base": "main",
+                "why": "..."}],
      "holding_reply_repos": ["connabyss/bite"]}
 
 An expired handoff does nothing: Claude is back. Off: a file named NIGHT_SHIFT_OFF next to this one, or
@@ -40,7 +41,10 @@ NEVER = {"connabyss/connabyss.github.io"}  # merging there deploys the site: alw
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SHA = re.compile(r"[0-9a-f]{40}")
 GREEN = {"success", "skipped", "neutral"}
-PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read", "metadata": "read"}
+# the merge token only: reading the handoff, the log and holding replies use the bot's normal token, so an
+# installation that only holds the handoff issue never needs Contents: write
+PERMISSIONS = {"contents": "write", "pull_requests": "write", "checks": "read", "metadata": "read"}
+PAGES = 10  # pages of 100 comments read on the handoff issue
 HOLDING = ("Thanks for the ping! The maintainer's helper is away for a few hours. This is written down, and you'll "
            "get a real reply when it's back.")
 
@@ -72,7 +76,10 @@ def parse_handoff(text):
         except (KeyError, TypeError, ValueError):
             continue
         if REPO.fullmatch(repo) and SHA.fullmatch(sha) and pr > 0:
-            items.append({"repo": repo, "pr": pr, "sha": sha, "coderabbit": it.get("coderabbit", True) is not False})
+            # the branch Claude checked it against: a pull request retargeted since keeps its sha but not its diff
+            base = str(it.get("base") or "main")
+            items.append({"repo": repo, "pr": pr, "sha": sha, "base": base,
+                          "coderabbit": it.get("coderabbit", True) is not False})
     holds = [r.lower() for r in holding or [] if isinstance(r, str) and REPO.fullmatch(r)]
     return {"until": until, "merge": items, "holding_reply_repos": holds}
 
@@ -87,7 +94,9 @@ def read_handoff(cfg, gh_for):
     if not REPO.fullmatch(repo) or number <= 0:
         return None
     owner = repo.split("/")[0].lower()
-    comments = gh_for(repo).pages(f"/repos/{repo}/issues/{number}/comments")
+    comments = gh_for(repo).pages(f"/repos/{repo}/issues/{number}/comments", PAGES)
+    if len(comments) >= PAGES * 100:  # the newest handoff may be past what it read: an older one isn't the owner's word
+        raise ValueError(f"{repo}#{number} has more comments than night shift reads; start a fresh handoff issue")
     for c in reversed(comments):
         if (c.get("user") or {}).get("login", "").lower() == owner and HANDOFF_MARK in (c.get("body") or ""):
             return parse_handoff(c["body"])
@@ -125,6 +134,8 @@ def ready(gh, item):
         return False, "a draft"
     if (p.get("head") or {}).get("sha") != sha:
         return False, "new commits since Claude checked it"
+    if (p.get("base") or {}).get("ref") != item.get("base", "main"):
+        return False, f"it now targets {(p.get('base') or {}).get('ref')!r}, not {item.get('base', 'main')!r}"
     if p.get("mergeable_state") != "clean":
         return False, f"GitHub says {p.get('mergeable_state')!r}, not clean"
     runs, page, total = [], 1, 0
@@ -184,7 +195,7 @@ def write_log(cfg, gh_for, lines, now, dry_run):
         return
     gh = gh_for(repo)
     mine = [c for c in gh.pages(f"/repos/{repo}/issues/{number}/comments") if LOG_MARK in (c.get("body") or "")
-            and (c.get("user") or {}).get("type") == "Bot"]
+            and (c.get("user") or {}).get("login") == cfg.get("bot_login", "night-clerk-bite[bot]")]
     new = "\n".join(f"- {iso(now)} {x}" for x in lines)
     if mine:
         old = mine[-1]["body"].replace(LOG_MARK, "").rstrip()
@@ -194,23 +205,25 @@ def write_log(cfg, gh_for, lines, now, dry_run):
                    {"body": f"**Night shift log** (what ran while Claude was out)\n\n{new}\n\n{LOG_MARK}"})
 
 
-def run(cfg, state, now, log, token_for, clock=time.time):
-    """One pass. token_for(repo) gives a GitHub client with PERMISSIONS for that repo. The off switch and the
+def run(cfg, state, now, log, token_for, clock=time.time, issue_token_for=None):
+    """One pass. token_for(repo) gives the merge client (PERMISSIONS) for that repo; issue_token_for(repo) the normal
+    one, used for the handoff, the log and holding replies. The off switch and the
     handoff's end are checked again, with a fresh clock, right before every write: stopping it stops new writes."""
     if not cfg.get("jobs", {}).get("night_shift") or (HERE / OFF).exists():
         return []
+    issues = issue_token_for or token_for  # issue_token_for(repo): the normal token, no merge rights
     dry_run = bool(cfg.get("dry_run", True))
     st = state.setdefault("night_shift", {})
     for key, empty in (("merged", []), ("said", {}), ("pending", [])):
         st.setdefault(key, empty)
     try:
-        handoff = read_handoff(cfg, token_for)
+        handoff = read_handoff(cfg, issues)
     except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
         log(f"~ night shift: couldn't read the handoff: {e}")
         return []
     if not handoff or max(now, clock()) > handoff["until"]:
         # no handoff, or it ran out: Claude does the merging again. Log lines a failed update left behind still go out.
-        flush(cfg, token_for, st, [], now, dry_run, log)
+        flush(cfg, issues, st, [], now, dry_run, log)
         return []
     allowed = {(i["repo"], i["pr"]): i["sha"] for i in handoff["merge"]}
 
@@ -244,10 +257,10 @@ def run(cfg, state, now, log, token_for, clock=time.time):
             log(f"~ night shift: {item['repo']}#{item['pr']} skipped this pass: {e}")
     for repo in handoff["holding_reply_repos"]:
         try:
-            lines += hold(MergeOnly(token_for(repo), {}), repo, dry_run, log, stopped)
+            lines += hold(MergeOnly(issues(repo), {}), repo, dry_run, log, stopped)
         except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
             log(f"~ night shift: holding replies skipped on {repo} this pass: {e}")
-    return flush(cfg, token_for, st, lines, now, dry_run, log)
+    return flush(cfg, issues, st, lines, now, dry_run, log)
 
 
 def flush(cfg, token_for, st, lines, now, dry_run, log):
