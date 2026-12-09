@@ -1215,7 +1215,8 @@ def run_night_shift(cfg, state, now, log, tokens, make=None):
     def shift_token(repo):  # the only client that may merge, and night_shift.py lets it merge only what's handed off
         def fresh():
             gh = make(cfg, repo, night_shift.PERMISSIONS)
-            gh.extra_rules = (("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/merge"),)
+            gh.extra_rules = (("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/merge"),
+                              ("PUT", r"/repos/[^/]+/[^/]+/contents/.+"))  # night_suggest.py: CodeRabbit's suggestions
             return gh
         return cached(tokens, ("night_shift", repo), fresh)
 

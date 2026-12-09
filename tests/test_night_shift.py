@@ -384,3 +384,15 @@ def test_night_clerk_wires_the_normal_token_to_issue_work_and_renews_it_after_a_
     assert seen["issues"].perms is None and not hasattr(seen["issues"], "extra_rules")
     seen["issues"].rejected = True  # GitHub said 401
     assert seen["issue_for"]("connabyss/bite") is not seen["issues"] and len(made) == 3
+
+
+def test_when_the_handoff_runs_out_waiting_suggestions_go_to_claude_in_the_log(tmp_path, monkeypatch):
+    handoff(tmp_path, items=[], until=NOW - 1)
+    monkeypatch.setattr(ns, "HERE", tmp_path)
+    sent = []
+    monkeypatch.setattr(ns, "write_log", lambda cfg, gh_for, lines, now, dry: sent.append(list(lines)))
+    rec = {"repo": "connabyss/bite", "pr": 7, "branch": "fix", "head": SHA, "files": {"x.py": {}}}
+    state = {"night_shift": {"suggest_watch": [rec]}}
+    gh = GH()
+    ns.run(_pending_cfg(), state, NOW, lambda m: None, lambda r: gh, clock=lambda: NOW)
+    assert "shift ended" in sent[0][0] and state["night_shift"]["suggest_watch"] == [] and gh.calls == []

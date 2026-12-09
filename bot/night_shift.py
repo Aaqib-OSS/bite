@@ -18,9 +18,11 @@ the owner on the handoff issue that holds the line <!-- night-shift:handoff --> 
     {"until": "2026-12-10T12:00:00Z",
      "merge": [{"repo": "connabyss/bite", "pr": 375, "sha": "<the head commit Claude checked>", "base": "main",
                 "why": "..."}],
-     "holding_reply_repos": ["connabyss/bite"]}
+     "holding_reply_repos": ["connabyss/bite"],
+     "suggest": [{"repo": "connabyss/bite", "pr": 379, "sha": "<head commit>"}]}
 
-An expired handoff does nothing: Claude is back. Off: a file named NIGHT_SHIFT_OFF next to this one, or
+"suggest" lists our own pull requests where CodeRabbit's exact suggestion blocks may be applied and kept only if CI
+stays green (night_suggest.py). An expired handoff does nothing: Claude is back. Off: a file named NIGHT_SHIFT_OFF next to this one, or
 jobs.night_shift false. Merging needs the app's "Contents: write" permission; without it GitHub says no and the
 log says so.
 """
@@ -30,6 +32,8 @@ import time
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
+
+import night_suggest
 
 HERE = Path(__file__).resolve().parent
 OFF = "NIGHT_SHIFT_OFF"
@@ -81,7 +85,7 @@ def parse_handoff(text):
             items.append({"repo": repo, "pr": pr, "sha": sha, "base": base,
                           "coderabbit": it.get("coderabbit", True) is not False})
     holds = [r.lower() for r in holding or [] if isinstance(r, str) and REPO.fullmatch(r)]
-    return {"until": until, "merge": items, "holding_reply_repos": holds}
+    return {"until": until, "merge": items, "holding_reply_repos": holds, "suggest": night_suggest.parse(data)}
 
 
 def read_handoff(cfg, gh_for):
@@ -223,7 +227,8 @@ def run(cfg, state, now, log, token_for, clock=time.time, issue_token_for=None):
         return []
     if not handoff or max(now, clock()) > handoff["until"]:
         # no handoff, or it ran out: Claude does the merging again. Log lines a failed update left behind still go out.
-        flush(cfg, issues, st, [], now, dry_run, log)
+        # Suggestion commits still waiting on CI are handed back to Claude in the log, not touched.
+        flush(cfg, issues, st, night_suggest.leftovers(st), now, dry_run, log)
         return []
     allowed = {(i["repo"], i["pr"]): i["sha"] for i in handoff["merge"]}
 
@@ -255,6 +260,9 @@ def run(cfg, state, now, log, token_for, clock=time.time, issue_token_for=None):
             lines.append(f"merged {item['repo']}#{item['pr']} at `{item['sha'][:7]}`")
         except (urllib.error.URLError, OSError, ValueError, KeyError, PermissionError) as e:
             log(f"~ night shift: {item['repo']}#{item['pr']} skipped this pass: {e}")
+    owner = str((cfg.get("night_shift_issue") or {}).get("repo", "")).split("/")[0].lower()
+    lines += night_suggest.run(lambda r: MergeOnly(token_for(r), {}), handoff.get("suggest", []), st, owner, NEVER,
+                               dry_run, log, stopped)
     for repo in handoff["holding_reply_repos"]:
         try:
             lines += hold(MergeOnly(issues(repo), {}), repo, dry_run, log, stopped)
