@@ -39,5 +39,5 @@ What keeps the project itself going:
 
 **Open gap, said plainly:** today Bite has one maintainer (a bus factor of 1), and no second person has been
 named who could take over the repo and the PyPI project within a week. Until that changes, Bite doesn't meet
-the OpenSSF Silver "access continuity" rule. Want to help maintain Bite? Say so in
-[an issue](https://github.com/connabyss/bite/issues/new).
+the OpenSSF Silver "access continuity" rule. Want to help maintain Bite? Start as a reviewer: the steps are in
+[Help maintain Bite (#357)](https://github.com/connabyss/bite/issues/357).
