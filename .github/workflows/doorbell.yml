@@ -1,0 +1,45 @@
+name: doorbell
+
+# Puts a `doorbell` label on issues and pull requests where someone other than the maintainer is waiting on him,
+# and takes it off once he acts. "What needs me?" is then one search: is:open label:doorbell.
+# No AI, no comments: .github/doorbell.py only adds and removes that one label. Stop it with the repository
+# variable DOORBELL_OFF set to true.
+#
+# No pull_request_target (blocked by default on public repos from December 2, 2026): a new pull request is caught
+# when its codeql run starts, and the half-hourly sweep catches pushes and reviews. It only runs main's own copy
+# of the script and never checks out or runs anyone's code.
+on:
+  issues:
+    types: [opened, reopened]
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [codeql]  # runs on every pull request, so a new one rings right away
+    types: [requested]
+  schedule:
+    - cron: "11,41 * * * *"  # every half hour
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  doorbell:
+    if: github.repository == 'connabyss/bite'
+    concurrency:
+      group: doorbell
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # to add and remove the label
+      pull-requests: write  # the same, on pull requests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_LOGIN: connabyss
+          DOORBELL_OFF: ${{ vars.DOORBELL_OFF }}
+        run: python3 .github/doorbell.py

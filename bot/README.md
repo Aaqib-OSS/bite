@@ -39,3 +39,18 @@ only if it fails with the change taken out, and opens a pull request into `main`
 - GitHub doesn't start checks on a pull request a workflow opened, so `self_check.py` starts the tests workflow on it.
 - Each gap is reported once, even after its issue is closed. While its issue is still open, a later run that writes
   the test (say `ANTHROPIC_API_KEY` was added since) opens the pull request that closes it. No gap: nothing opened, and nothing spent.
+
+# The doorbell
+
+`.github/doorbell.py` runs every half hour, on new issues and comments, and when a pull request's checks start
+(`.github/workflows/doorbell.yml`). It puts a `doorbell` label on each issue and pull request where someone other
+than the maintainer opened it, commented, reviewed, force-pushed or reopened it, and the maintainer hasn't acted since. The
+label comes off by itself once he comments, reviews, labels, closes or merges, or takes it off by hand.
+
+- "What needs me?" is one search: [is:open label:doorbell](https://github.com/connabyss/bite/issues?q=is%3Aopen+label%3Adoorbell).
+- No AI and no comments, only that one label, with the workflow's own token. It never runs anyone's code.
+- Bots (CodeRabbit, Dependabot, the repo's own bots) don't ring it. Only activity from the last 26 hours rings it,
+  so an old thread doesn't light up because a bot touched it.
+- A plain push doesn't ring it: a commit's date is whatever the committer typed. Open outside pull requests get a
+  full look at every check-in anyway.
+- Stop it with the repository variable `DOORBELL_OFF` set to `true`.
