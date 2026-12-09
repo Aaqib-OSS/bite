@@ -41,3 +41,11 @@ jobs:
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: results.sarif
+      # Also keep the findings as a downloadable file: the Claude check-in can't read the Security tab's API, so it
+      # reads this artifact to catch new alerts before CH does. Scorecard's results are already public (scorecard.dev),
+      # so this shares nothing new. CodeQL's findings stay private: the check-in reads its PR check instead.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 14
