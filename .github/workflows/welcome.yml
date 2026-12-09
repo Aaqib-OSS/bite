@@ -33,6 +33,10 @@ env:
   RELEASE_NOTE: "It goes out in the next Bite release, and you'll be thanked by name in its notes."
   PLAYGROUND: ""  # changed files that show up in the playground (a grep -E pattern, empty: none)
   AUTO: "<sub>This hello is automatic. A real reply from me is on its way.</sub>"
+  # One optional question for first-timers. Answers that say how they got here are collected by the daily
+  # Insights run in connabyss/connabyss (the marker finds this comment); nobody is ever asked twice.
+  ASK: "One question, only if you feel like it: what brought you here? A search, a link, a post, a friend, an AI agent? A few words help me learn how people find this project. Skipping it is totally fine."
+  ASK_MARK: "<!-- welcome:asked-door -->"
 
 jobs:
   first-issue:
@@ -56,11 +60,19 @@ jobs:
           issues=$(gh api -X GET search/issues -f q="repo:$REPO author:$AUTHOR is:issue" --jq .total_count)
           prs=$(gh api -X GET search/issues -f q="repo:$REPO author:$AUTHOR is:pull-request" --jq .total_count)
           if [ $((issues + prs)) -gt 1 ]; then echo "@$AUTHOR has been here before."; exit 0; fi
+          # a re-run of this job replays the same event: never greet (or ask) twice. Only the bot's own comments
+          # count (anyone can paste the marker), and a failed lookup stops here (set -e) instead of posting again.
+          said=$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+          if grep -qF "$ASK_MARK" <<<"$said"; then echo "#$NUMBER: already greeted"; exit 0; fi
           body="Hi @$AUTHOR, thanks for opening your first issue on Bite! 🐾 I'll take a look soon.
 
           Questions and ideas are welcome in [Discussions]($DISCUSS) too.
 
-          $AUTO"
+          $ASK
+
+          $AUTO
+          $ASK_MARK"
           gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$(printf '%s\n' "$body" | sed 's/^          //')" --silent
 
   pull-requests:
@@ -145,8 +157,11 @@ jobs:
 
           The [contributing guide]($GUIDE) has the short checklist, and [Discussions]($DISCUSS) is open for any questions.
 
+          $ASK
+
           $AUTO
-          $hi_mark"
+          $hi_mark
+          $ASK_MARK"
             fi
             if [ -n "$body" ]; then
               echo "Commenting on #$number for @$author"
