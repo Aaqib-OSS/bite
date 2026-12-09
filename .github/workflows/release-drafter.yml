@@ -59,7 +59,9 @@ jobs:
         with:
           version: ${{ steps.v.outputs.version }}
           tag: v${{ steps.v.outputs.version }}
-          name: v${{ steps.v.outputs.version }}
+          # Between releases the draft holds the next release's notes, so it says so instead of reusing the
+          # version that's already out (the 12-09 audit found a draft named v1.0.13 next to the real v1.0.13).
+          name: ${{ steps.new.outputs.release == 'true' && format('v{0}', steps.v.outputs.version) || format('Next release (after v{0})', steps.v.outputs.version) }}
           commitish: ${{ github.sha }}
           publish: ${{ steps.new.outputs.release }}
           header: ${{ steps.new.outputs.lead }}

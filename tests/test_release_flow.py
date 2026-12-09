@@ -76,3 +76,12 @@ def test_the_registry_step_runs_only_after_pypi_and_checks_versions_first():
     assert "mcp-registry:\n    needs: publish" in pub
     assert "login github-oidc" in pub and "cosign verify-blob" in pub
     assert "server.json says" in pub  # the build job stops a release whose server.json wasn't bumped
+
+
+def test_the_draft_between_releases_is_not_named_after_the_release_already_out():
+    # 12-09 audit: after 1.0.13 shipped, the next draft was also called "v1.0.13", right next to the real one
+    wf = (WF / "release-drafter.yml").read_text(encoding="utf-8")
+    name = next(line.strip() for line in wf.splitlines() if line.strip().startswith("name: ${{"))
+    assert "format('v{0}', steps.v.outputs.version)" in name  # a new release is still named v<version>
+    assert "steps.new.outputs.release == 'true'" in name
+    assert "Next release (after v{0})" in name  # the draft in between says what it is
