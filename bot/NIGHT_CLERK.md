@@ -197,7 +197,8 @@ Three seats run here, on a local model, for $0:
   `python ch_sim.py add "the pitch" yes "why"`. Ask it: `python ch_sim.py score "a pitch"`. Off: `TASTE_OFF`.
 - **Research scout (`scout`, scout.py).** Each Wednesday from 10 AM it reads the sequences new on the OEIS, has the
   model write a Trawl program for up to 6 of them, runs each one, and opens one issue on connabyss/trawl (label
-  `research-scout`) only when the output matches every known term. It never posts to the OEIS. Try one by hand:
+  `research-scout`) only when the output matches the known terms it checks: the first 40 (all of them when the
+  OEIS lists fewer), and the issue says how many that was. It never posts to the OEIS. Try one by hand:
   `python scout.py A123456`. Off: `SCOUT_OFF`.
 
 ## Waking skipped workflows (job `wake`)
