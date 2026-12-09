@@ -41,13 +41,19 @@ def pick(seats):
     return min(open_, key=lambda s: s.get("rank", 999), default=None)
 
 
+def facts(seat):
+    """The seat's lines for the job post. Only the top seats in seats.json carry 'what' and 'catch'; the rest have
+    'note' (the gap today) and 'move', so a line is left out when its field is missing, never posted empty."""
+    rows = [("What it does", seat.get("what")), ("The gap today", None if seat.get("what") else seat.get("note")),
+            ("The exceptional move", seat.get("move")), ("Honest catch", seat.get("catch"))]
+    return "".join(f"- **{k}:** {v}\n" for k, v in rows if v and v != "nobody")
+
+
 def post_body(month, seat, vote_line):
     return (f"<!-- night-clerk:hiring:{month} -->\n**Hiring this month: {seat['name']}** "
             f"({seat.get('dept', 'the company')}, seat #{seat.get('rank')} on the [org chart]"
             "(https://connabyss.github.io/room/#f-seats))\n\n"
-            f"- **What it does:** {seat.get('what', '')}\n"
-            f"- **The exceptional move:** {seat.get('move', '')}\n"
-            f"- **Honest catch:** {seat.get('catch', 'none known')}\n"
+            + facts(seat) +
             f"- **Runs on:** {'GitHub Actions' if seat['runs_on'] == 'A' else 'the maintainer PC, with a local model'} "
             "($0 forever: no paid AI at runtime)\n\n"
             f"The job post: {seat['issue']}. Anyone can take it, a person or a coding AI. When the robot merges, "
@@ -88,7 +94,7 @@ def run(clerk, repo):
     if not seat:
         return
     if repo == home and not st.get("ledger_done"):
-        _, line = ch_sim.vote(clerk.cfg, f"Build this robot next: {seat['name']}: {seat.get('what', '')} "
+        _, line = ch_sim.vote(clerk.cfg, f"Build this robot next: {seat['name']}: {seat.get('what') or seat.get('note', '')} "
                                          f"Exceptional move: {seat.get('move', '')}")
         clerk.write(clerk.gh.post, f"/repos/{repo}/issues/{clerk.ledger(repo)}/comments",
                     {"body": post_body(month, seat, line)})
