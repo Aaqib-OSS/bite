@@ -137,6 +137,89 @@ def test_nudge_says_so_when_nothing_fits():
     assert "Nothing open touches the files you changed" in text and "@alice" in text and "#2" in text
 
 
+def merged_pr(repo, number, closed):
+    return {"repository_url": f"https://api.github.com/repos/{repo}", "number": number, "closed_at": closed}
+
+
+# 12-09: Mugunth007 had a first merge in bite, trawl and past-forever, and each repo nudged him.
+MUGUNTH = [merged_pr("connabyss/bite", 274, "2026-11-30T10:00:00Z"),
+           merged_pr("connabyss/trawl", 49, "2026-11-26T09:00:00Z"),
+           merged_pr("connabyss/past-forever", 44, "2026-11-27T12:00:00Z")]
+
+
+def test_nudge_goes_out_from_one_repo_only_for_a_person_in_several():
+    assert seats.first_merge(MUGUNTH) == ("connabyss/trawl", 49)
+    assert seats.first_merge([]) is None
+
+
+def run_nudge_everywhere(comments):
+    """Runs nudge() in each repo of FAMILY against a made-up GitHub where Mugunth007's first merges sit in all
+    three. comments: {(repo, number): [comment]}, which the runs read and post into. Returns the posts."""
+    import os
+    posts = []
+
+    def fake_pages(path, limit=1000):
+        if path.startswith("search/issues") and "merged:" in path:
+            here = path.split("repo:", 1)[1].split("+", 1)[0]
+            return [dict(m, user={"login": "Mugunth007"}) for m in MUGUNTH if seats.repo_of(m) == here]
+        if path.startswith("search/issues"):
+            return list(MUGUNTH)
+        if path.endswith("/comments"):
+            r, n = path.split("repos/", 1)[1].split("/issues/")
+            return list(comments.get((r, int(n.split("/")[0])), []))
+        if "/issues?" in path:
+            return ISSUES[:2]
+        if path.endswith("/files"):
+            return [{"filename": "src/parse.py"}]
+        return []
+
+    def fake_gh(path, *args, data=None):
+        if "POST" in args:
+            r, n = path.split("repos/", 1)[1].split("/issues/")
+            n = int(n.split("/")[0])
+            body = args[-1].split("=", 1)[1]
+            posts.append((r, n))
+            comments.setdefault((r, n), []).append({"body": body})
+            return {}
+        return {"merged_at": "2026-11-28T03:50:00Z"}
+
+    saved = (seats.pages, seats.gh, dict(os.environ))
+    seats.pages, seats.gh = fake_pages, fake_gh
+    try:
+        os.environ.pop("SEATS_OFF", None)
+        os.environ["SEATS_NOW"] = "2026-12-05T06:00:00Z"
+        for r in seats.FAMILY:
+            os.environ["GITHUB_REPOSITORY"] = r
+            seats.nudge([])
+    finally:
+        seats.pages, seats.gh = saved[0], saved[1]
+        os.environ.clear()
+        os.environ.update(saved[2])
+    return posts
+
+
+def test_nudge_runs_in_all_three_repos_post_once_and_never_again():
+    comments = {}
+    assert run_nudge_everywhere(comments) == [("connabyss/trawl", 49)]
+    assert "You've helped on Bite, Trawl and Past Forever" in comments[("connabyss/trawl", 49)][0]["body"]
+    assert run_nudge_everywhere(comments) == []
+
+
+def test_the_one_nudge_thanks_them_for_every_repo_they_helped_on():
+    helped = seats.helped_on(MUGUNTH)
+    assert helped == "Bite, Trawl and Past Forever"
+    text = seats.nudge_text("Mugunth007", {}, ISSUES[1], True, "connabyss/trawl", helped)
+    assert "You've helped on Bite, Trawl and Past Forever" in text
+    one = seats.nudge_text("alice", {}, ISSUES[1], True, "connabyss/trawl", seats.helped_on(MUGUNTH[1:2]))
+    assert "You've helped" not in one
+
+
+def test_nudge_skips_a_person_already_nudged_in_another_repo():
+    notes = {("connabyss/past-forever", 44): [{"body": "<!-- seats:nudge -->\n@Mugunth007, ..."}]}
+    assert seats.nudged_before(MUGUNTH, lambda r, n: notes.get((r, n), []))
+    assert not seats.nudged_before(MUGUNTH, lambda r, n: [{"body": "thanks!"}])
+
+
 def test_file_name_match_is_whole_word():
     assert seats.touched_score({"title": "fix parse.pyc", "body": ""}, ["src/parse.py"]) == 0
     assert seats.touched_score({"title": "fix parse.py", "body": ""}, ["src/parse.py"]) == 1

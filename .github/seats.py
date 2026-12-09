@@ -31,6 +31,9 @@ OWNER = "connabyss"
 STARTER = "good first issue"
 FOOTER = "\n\n<sub>This note is automatic and has no AI in it: {what} ([how it works]({link})).</sub>"
 SCRIPT_LINK = "https://github.com/{repo}/blob/main/.github/seats.py"
+# The nudge goes out once per person across all of these, never once per repo (12-09: one person got three).
+FAMILY = ("connabyss/bite", "connabyss/trawl", "connabyss/past-forever")
+NAMES = {"connabyss/bite": "Bite", "connabyss/trawl": "Trawl", "connabyss/past-forever": "Past Forever"}
 
 
 # ---------- GitHub (gh api, like the repo's other helpers) ----------
@@ -305,14 +308,41 @@ def pick_issue(issues, files):
     return best, touched_score(best, files) > 0
 
 
-def nudge_text(login, pr, issue, fits, repo):
+def helped_on(merged):
+    """'Bite, Trawl and Past Forever': every repo in FAMILY where the person got a pull request merged."""
+    names = [NAMES[r] for r in FAMILY if any(m["repository_url"].endswith("/repos/" + r) for m in merged)]
+    return names[0] if len(names) < 2 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def nudge_text(login, pr, issue, fits, repo, helped=""):
+    thanks = (f"You've helped on {helped}, which is really cool. " if helped and " and " in helped else "")
     where = ("It's in the same files you already know" if fits
              else "Nothing open touches the files you changed, but this one is free")
-    return (f"<!-- seats:nudge -->\n@{login}, a week ago this merged. Up for a second one? {where}: "
+    return (f"<!-- seats:nudge -->\n@{login}, a week ago this merged. {thanks}Up for a second one? {where}: "
             f"#{issue['number']} ({issue['title']}). Comment there to claim it. No pressure either way, "
             "and thanks again."
             + FOOTER.format(what="the next-issue nudge comes back once, 7 days after a first merge",
                             link=SCRIPT_LINK.format(repo=repo)))
+
+
+def repo_of(item):
+    return item["repository_url"].split("/repos/", 1)[1]
+
+
+def first_merge(merged):
+    """The person's first merged pull request across FAMILY, as (repo, number). merged: search items. Every
+    repo's run picks the same one, so the nudge can only go out from one repo even when all three run at
+    once. Pure, for the tests."""
+    if not merged:
+        return None
+    first = min(merged, key=lambda x: (x["closed_at"] or "9999", repo_of(x), x["number"]))
+    return repo_of(first), first["number"]
+
+
+def nudged_before(merged, comments_of):
+    """True if any of the person's merged pull requests in FAMILY already carries a nudge."""
+    return any("<!-- seats:nudge -->" in (c.get("body") or "")
+               for m in merged for c in comments_of(repo_of(m), m["number"]))
 
 
 def nudge(argv):
@@ -323,6 +353,7 @@ def nudge(argv):
     now = parse(os.environ["SEATS_NOW"]) if os.environ.get("SEATS_NOW") else dt.datetime.now(dt.timezone.utc)
     lo, hi = (now - dt.timedelta(days=14)).date(), (now - dt.timedelta(days=7)).date()
     q = f"repo:{repo} is:pr is:merged merged:{lo}..{hi} -author:{OWNER}"
+    family = "+".join(f"repo:{r}" for r in FAMILY)
     issues = None
     for pr in pages(f"search/issues?q={q.replace(' ', '+')}", limit=200):
         login = pr["user"]["login"]
@@ -331,12 +362,10 @@ def nudge(argv):
         p = gh(f"repos/{repo}/pulls/{pr['number']}")
         if not p.get("merged_at") or parse(p["merged_at"]) > now - dt.timedelta(days=7):
             continue
-        earlier = list(pages(f"search/issues?q=repo:{repo}+is:pr+is:merged+author:{login}", limit=200))
-        firsts = sorted(earlier, key=lambda x: x["closed_at"] or "")
-        if firsts and firsts[0]["number"] != pr["number"]:
-            continue  # not their first merged pull request here
-        comments = list(pages(f"repos/{repo}/issues/{pr['number']}/comments"))
-        if any("<!-- seats:nudge -->" in (c.get("body") or "") for c in comments):
+        merged = list(pages(f"search/issues?q={family}+is:pr+is:merged+author:{login}", limit=200))
+        if first_merge(merged) != (repo, pr["number"]):
+            continue  # not their first merged pull request in any of the repos: that one's run nudges, once
+        if nudged_before(merged, lambda r, n: pages(f"repos/{r}/issues/{n}/comments")):
             continue
         if issues is None:
             issues = list(pages(f"repos/{repo}/issues?state=open&labels={STARTER.replace(' ', '%20')}"))
@@ -347,7 +376,7 @@ def nudge(argv):
         if not issue:
             print(f"#{pr['number']} {login}: no free starter issue to offer")
             continue
-        text = nudge_text(login, pr, issue, fits, repo)
+        text = nudge_text(login, pr, issue, fits, repo, helped_on(merged))
         print(f"#{pr['number']} {login} -> #{issue['number']} ({'fits' if fits else 'any'})")
         if "--dry-run" not in argv:
             gh(f"repos/{repo}/issues/{pr['number']}/comments", "-X", "POST", "-f", f"body={text}")
