@@ -2,9 +2,9 @@ name: self-check
 
 # Bite checks Bite: every Monday (and on Run workflow), Bite runs on this repo's own recent commits, one commit per
 # machine at the same time (bite --shard K/N), with the tests 4 at a time (.bite.ini). One last job gathers what the
-# machines found (bot/merge_shards.py). When a change no test noticed turns up, bot/self_check.py opens an issue about it, and with ANTHROPIC_API_KEY set, a pull request
-# with the missing test Bite wrote, which closes the issue. Each gap is reported once. Free when there's no gap;
-# the test writing uses the key and stops at --budget.
+# machines found (bot/merge_shards.py). When a change no test noticed turns up, bot/self_check.py opens an issue about it. Each gap is reported once. No paid AI: since 12-09 (CH's
+# API credit ran out and he wants zero running costs) Bite no longer writes the missing test here with an API key. The
+# issue says which change no test noticed; a person or their own coding AI writes the test.
 on:
   schedule:
     - cron: "23 9 * * 1"
@@ -92,20 +92,6 @@ jobs:
         with:
           path: bite_proof/checked.json
           key: bite-self-check-${{ github.run_id }}
-      # Only when there's a gap, and only for those commits: write the missing test (the key, capped by --budget).
-      - name: Write the missing tests
-        if: steps.gather.outputs.gaps != ''
-        env:
-          LAST: ${{ inputs.last || '20' }}
-          GAPS: ${{ steps.gather.outputs.gaps }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret: Bite opens the issue without a test."; exit 0; fi
-          echo "A machine found a change no test noticed ($GAPS). Bite checks it once more here, then asks Claude to write the missing test."
-          python -m pip install --require-hashes -r .github/requirements/test.txt
-          pipx install .
-          pipx inject bite-check claude-agent-sdk > /dev/null
-          bite --free --any --last "$LAST" --free-checks "$LAST" --only "$GAPS" --write-tests --budget 0.50
       # The bots' own GitHub App. A pull request it opens starts its checks like anyone's. One opened with the
       # workflow's own token waits for a person to approve its runs, and runs started by name never count as
       # required checks. Set up once per repo: variable BOTS_APP_CLIENT_ID and secret BOTS_APP_KEY. Without them,
@@ -126,7 +112,6 @@ jobs:
           STATUS_TOKEN: ${{ github.token }}  # posts "Bite / own test": the app isn't granted commit statuses
           BOTS_APP: ${{ steps.app.outputs.token != '' }}
           BOTS_APP_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
-          BITE_HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
         run: |
           python -m pip install --require-hashes -r .github/requirements/test.txt
           python bot/self_check.py

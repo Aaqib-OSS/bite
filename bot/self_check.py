@@ -94,9 +94,8 @@ def next_step(report: str, files: list) -> str:
         return ("Bite tried to write the missing test but didn't keep it (" + "; ".join(dict.fromkeys(why)) + "), so "
                 "no pull request this time. Write it by hand or with your coding AI: the steps are in the report "
                 "below. The next self-check tries again.")
-    if os.environ.get("BITE_HAS_KEY") == "true":
-        return "Bite didn't write the missing test this time: the steps to write it are in the report below."
-    return "To have Bite write the missing test too, add the repository secret ANTHROPIC_API_KEY."
+    return ("Write the missing test by hand or with your coding AI: the steps are in the report below. (The "
+            "self-check runs no paid AI, so it doesn't write the test itself.)")
 
 
 def reported(repo: str) -> list:

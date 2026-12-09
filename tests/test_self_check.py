@@ -168,25 +168,22 @@ def test_an_open_issue_that_already_has_its_pull_request_gets_no_second_one(tmp_
     assert not [c for c in calls if c[0] == "POST"]
 
 
-def test_without_a_key_it_opens_the_issue_only(tmp_path):
+def test_without_a_test_it_opens_the_issue_only_and_never_asks_for_a_paid_key(tmp_path):
+    # 12-09, CH: zero running costs. The self-check no longer asks for an API key to write the test.
     r, calls = run(tmp_path, test=False)
     assert r.returncode == 0
-    assert "ANTHROPIC_API_KEY" in posted(calls, "/issues")["body"]
+    body = posted(calls, "/issues")["body"]
+    assert "ANTHROPIC_API_KEY" not in body and "Write the missing test by hand or with your coding AI" in body
     assert [p for m, p, b in calls if m == "POST"] == ["repos/o/bite/issues"]
 
 
-def test_a_test_bite_wrote_and_threw_out_is_said_plainly_not_add_the_key(tmp_path):
+def test_a_test_bite_wrote_and_threw_out_is_said_plainly(tmp_path):
     report = REPORT + ("\nBite tried to write the missing test (`--write-tests`) but didn't keep it: its test failed with "
                        "the change in.\n")
-    r, calls = run(tmp_path, report=report, test=False, BITE_HAS_KEY="true")
+    r, calls = run(tmp_path, report=report, test=False)
     body = posted(calls, "/issues")["body"]
     assert r.returncode == 0 and "ANTHROPIC_API_KEY" not in body.split("<details>")[0]
     assert "Bite tried to write the missing test but didn't keep it (its test failed with the change in)" in body
-
-
-def test_with_the_key_but_no_test_written_it_doesnt_ask_for_the_key(tmp_path):
-    r, calls = run(tmp_path, test=False, BITE_HAS_KEY="true")
-    assert "ANTHROPIC_API_KEY" not in posted(calls, "/issues")["body"]
 
 
 def test_no_gap_opens_nothing(tmp_path):
