@@ -973,14 +973,21 @@ def nets_out(root: Path, revert: str, target: str) -> bool:
     """
     files = set()
     for sha in (target, revert):
-        names = repo.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha)
+        # raw: repo.git strips its text, which would turn " shop.py" into "shop.py" and compare the wrong file
+        names = repo.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha, raw=True)
         if names is None:
             return False
-        files.update(n for n in names.split("\0") if n)
+        files.update(n for n in names.decode("utf-8", "surrogateescape").split("\0") if n)
     if not files:
         return False
     # --quiet: exit 0 (no output, not None) when nothing differs. No parent, or any difference: not an exact undo.
-    return repo.git(root, "diff", "--quiet", f"{target}^", revert, "--", *sorted(files)) is not None
+    # --literal-pathspecs: a file named "*.py" or ":x" is that file, not a pattern. A list too long to start git
+    # (OSError) can't be compared, so the revert stays checked instead of stopping the run.
+    try:
+        return repo.git(root, "--literal-pathspecs", "diff", "--quiet", f"{target}^", revert, "--",
+                        *sorted(files)) is not None
+    except OSError:
+        return False
 
 
 def reverts_in_run(cs: list, root: Path | None = None) -> dict:
