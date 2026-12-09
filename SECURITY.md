@@ -41,6 +41,17 @@ fails. Writing `pypi:bite_check-1.0.13-py3-none-any.whl` instead checks the copy
 a pass proves: the file is the one published to PyPI by a GitHub Actions run in connabyss/bite. It doesn't prove
 which workflow in the repo built it, or that the code in it is free of bugs.
 
+Releases after 1.0.13 also carry GitHub's own build provenance (`actions/attest` in `publish.yml`), which does
+name the workflow. With the [GitHub CLI](https://cli.github.com/):
+
+```
+gh attestation verify bite_check-<version>-py3-none-any.whl --repo connabyss/bite --signer-workflow connabyss/bite/.github/workflows/publish.yml
+```
+
+A pass proves the file was built by `.github/workflows/publish.yml` in connabyss/bite, from the commit the
+attestation names (open it on the [attestations page](https://github.com/connabyss/bite/attestations)). Same
+limit as above: it says where the file came from, not that the code is right.
+
 ## Which versions get fixes
 
 Only the newest release on [PyPI](https://pypi.org/project/bite-check/). Update with

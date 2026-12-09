@@ -1,0 +1,23 @@
+{
+ "note": "Settings for .github/seats.py (README smoke, next-issue nudge, first-response clock). Same script in bite, trawl and past-forever; only this file differs.",
+ "smoke": {
+  "starts": [
+   "## Try it now"
+  ],
+  "timeout": 900,
+  "expect": [
+   "Checked 2 commits"
+  ],
+  "setup": "python"
+ },
+ "clock": {
+  "hold_hours": 12,
+  "not_replies": [
+   "coderabbitai[bot]",
+   "dependabot[bot]",
+   "github-actions[bot]",
+   "codecov[bot]",
+   "bite-check[bot]"
+  ]
+ }
+}

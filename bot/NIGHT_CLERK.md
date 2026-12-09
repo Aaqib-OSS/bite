@@ -41,7 +41,7 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
    https://github.com/settings/apps/new?name=night-clerk-bite&description=Keeps%20the%20ledger%20after%20hours.%20A%20bot%20on%20CH%27s%20PC.&url=https://github.com/connabyss/bite/blob/main/bot/NIGHT_CLERK.md&public=false&webhook_active=false&issues=write&pull_requests=write&contents=read&metadata=read
 2. On the app's page: note the **App ID**, then **Generate a private key**. A .pem file downloads.
 3. **Install App**, pick **Only select repositories**, choose `connabyss/bite`, `connabyss/trawl` and `connabyss/past-forever`.
-4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
+4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, `hiring.py`, `ch_sim.py`, `scout.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
    `night_clerk.example.json` with the App ID) in one folder, e.g. `Desktop\night-clerk`.
 5. Start LM Studio's server with the model (StartQwen.bat does it), then `python night_clerk.py`.
 6. After the first digest opens **The Night Ledger** issue, pin it once on GitHub.
@@ -177,6 +177,25 @@ found. The [Machine Room](https://connabyss.github.io/room/) draws it, and it on
 - It reads files only; it never touches the hunt's process.
 - Off switch: a file named `HUNT_POST_OFF` next to the bot, or `"hunt": false` in `jobs`.
 - Try it without posting: `python hunt_status.py <hunt folder>` prints the comment.
+
+## The org chart's PC seats (jobs `hire`, `taste`, `scout`)
+
+The [Machine Room](https://connabyss.github.io/room/#f-seats) shows the whole company of robots: every seat, who fills
+it, and a public "help wanted: build this robot" issue for each empty one (`room/seats.json` on connabyss.github.io).
+Three seats run here, on a local model, for $0:
+
+- **Hiring (`hire`, hiring.py).** On the first pass on or after the 1st of each month, it picks the best-ranked empty
+  seat that runs for $0 and has a job post, comments on that issue that it's this month's hire, and posts the job on
+  the Night Ledger. The ranks pick; no model does. Off: `HIRING_OFF`.
+- **CH simulator (`taste`, ch_sim.py).** Guesses whether CH would say yes to a pitch, from his past verdicts in
+  `ch_verdicts.jsonl` (on this PC only, never in the repo). One in three verdicts is held out by a fixed hash and the
+  model is graded blind on those. It only gets a vote at 80% or better, and every verdict shows its score. Monthly,
+  or when the file grows, it re-grades and posts the score on the Night Ledger. Add a decision:
+  `python ch_sim.py add "the pitch" yes "why"`. Ask it: `python ch_sim.py score "a pitch"`. Off: `TASTE_OFF`.
+- **Research scout (`scout`, scout.py).** Each Wednesday from 10 AM it reads the sequences new on the OEIS, has the
+  model write a Trawl program for up to 6 of them, runs each one, and opens one issue on connabyss/trawl (label
+  `research-scout`) only when the output matches every known term. It never posts to the OEIS. Try one by hand:
+  `python scout.py A123456`. Off: `SCOUT_OFF`.
 
 ## Waking skipped workflows (job `wake`)
 

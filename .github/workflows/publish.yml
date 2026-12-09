@@ -12,13 +12,19 @@ on:
     types: [published]
   workflow_dispatch:
 
-# Read-only by default; only the publish job gets the one extra right PyPI needs (id-token).
+# Read-only by default; the build job gets the rights to sign its build provenance, the publish job the one
+# extra right PyPI needs (id-token).
 permissions:
   contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write           # signs the build provenance (Sigstore)
+      attestations: write       # stores it on GitHub, so `gh attestation verify` can check a download
+      artifact-metadata: write  # the artifact storage record the attest action makes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -41,6 +47,11 @@ jobs:
       - run: python -m pip install --require-hashes -r .github/requirements/publish.txt
       - run: python -m build
       - run: python -m twine check --strict dist/*
+      # Build provenance: a signed note saying these exact files were built by this workflow from this commit.
+      # Anyone can check a download with: gh attestation verify bite_check-*.whl --repo connabyss/bite --signer-workflow connabyss/bite/.github/workflows/publish.yml
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist

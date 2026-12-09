@@ -148,6 +148,8 @@ pipx install --force bite-check --pip-args="--no-cache-dir"
 
 Installed with pip? `python -m pip install --upgrade --no-cache-dir bite-check`. Why not `pipx upgrade`:
 [install guide](https://github.com/connabyss/bite/blob/main/docs/install.md#updating-bite). What changed: [CHANGELOG.md](https://github.com/connabyss/bite/blob/main/CHANGELOG.md).
+Check a download is the real one, built by this repo's own workflow:
+`gh attestation verify bite_check-<version>-py3-none-any.whl --repo connabyss/bite --signer-workflow connabyss/bite/.github/workflows/publish.yml` ([what a pass proves](https://github.com/connabyss/bite/blob/main/SECURITY.md#check-a-release)).
 
 ## Does it work?
 

@@ -53,6 +53,9 @@ import trawl_teammate  # noqa: E402  (lives next to this file)
 import siege_house  # noqa: E402  (lives next to this file)
 import hunt_status  # noqa: E402  (lives next to this file)
 import wake  # noqa: E402  (lives next to this file)
+import ch_sim  # noqa: E402  (lives next to this file)
+import hiring  # noqa: E402  (lives next to this file)
+import scout  # noqa: E402  (lives next to this file)
 
 HERE = Path(__file__).resolve().parent
 API = "https://api.github.com"
@@ -79,7 +82,10 @@ DEFAULTS = {
     # so a verdict about code that was just fixed is weighed again within about a minute (0 turns it off)
     "watch_seconds": 60,
     "jobs": {"explain": True, "digest": True, "label": True, "referee": True, "idea": True, "shelf": False, "teammate": False,
-             "trawl_teammate": False, "siege": True, "hunt": False, "wake": False},
+             "trawl_teammate": False, "siege": True, "hunt": False, "wake": False,
+             # the org chart's PC seats: monthly hiring (hiring.py), the CH simulator's monthly grade (ch_sim.py),
+             # the weekly OEIS research scout (scout.py)
+             "hire": False, "taste": False, "scout": False},
     "dry_run": True,
     # the starter shelf runs on the first pass at or after this hour, PC time, with up to shelf_tries model
     # answers per repo per day; it keeps fresh copies of the repos here to check ideas against
@@ -674,7 +680,8 @@ class Clerk:
             return
         self.retry_retirements()
         for repo in self.cfg["repos"]:
-            for job in ("explain", "label", "referee", "idea", "shelf", "teammate", "trawl_teammate", "siege", "hunt"):
+            for job in ("explain", "label", "referee", "idea", "shelf", "teammate", "trawl_teammate", "siege", "hunt",
+                        "hire", "taste", "scout"):
                 if self.cfg["jobs"].get(job):
                     try:
                         getattr(self, f"{job}_all")(repo)
@@ -1076,6 +1083,16 @@ class Clerk:
     # the a(13) hunt's counter (hunt_status.py): one comment on connabyss/trawl, edited about every half hour
     def hunt_all(self, repo):
         hunt_status.run(self, repo)
+
+    # the org chart's PC seats: the monthly hire, the CH simulator's grade, the OEIS research scout
+    def hire_all(self, repo):
+        hiring.run(self, repo)
+
+    def taste_all(self, repo):
+        ch_sim.run(self, repo)
+
+    def scout_all(self, repo):
+        scout.run(self, repo)
 
     # the Trawl teammate (trawl_teammate.py): the same, for connabyss/trawl (/trawl or the trawl-bot label)
     def trawl_teammate_all(self, repo):
