@@ -23,9 +23,10 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
 
 ## How it stays safe
 
-- It never merges, approves, pushes, closes or deletes. `write_allowed()` lets only comments, comment edits, labels
-  and opening the one ledger issue through, and the token it asks GitHub for has Contents: read, so GitHub would
-  refuse a merge anyway.
+- It never approves, pushes, closes or deletes, and its jobs never merge. `write_allowed()` lets only comments,
+  comment edits, labels and opening the one ledger issue through, and their tokens ask GitHub for Contents: read.
+  The one exception is the night shift below: it merges only what Claude handed off, at the exact commit Claude
+  checked, through its own client and token, and it's off until CH turns it on.
 - Model text is cleaned before it's posted: no @-pings, no links, no HTML, no runaway length.
 - The app's private key, `night_clerk.json`, its memory and its log stay on the PC (they're in `.gitignore`).
 - It starts in dry run: it prints what it would post and posts nothing until `"dry_run": false`.
@@ -41,7 +42,7 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
    https://github.com/settings/apps/new?name=night-clerk-bite&description=Keeps%20the%20ledger%20after%20hours.%20A%20bot%20on%20CH%27s%20PC.&url=https://github.com/connabyss/bite/blob/main/bot/NIGHT_CLERK.md&public=false&webhook_active=false&issues=write&pull_requests=write&contents=read&metadata=read
 2. On the app's page: note the **App ID**, then **Generate a private key**. A .pem file downloads.
 3. **Install App**, pick **Only select repositories**, choose `connabyss/bite`, `connabyss/trawl` and `connabyss/past-forever`.
-4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, `hiring.py`, `ch_sim.py`, `scout.py`, `explain_back.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
+4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, `hiring.py`, `ch_sim.py`, `scout.py`, `explain_back.py`, `night_shift.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
    `night_clerk.example.json` with the App ID) in one folder, e.g. `Desktop\night-clerk`.
 5. Start LM Studio's server with the model (StartQwen.bat does it), then `python night_clerk.py`.
 6. After the first digest opens **The Night Ledger** issue, pin it once on GitHub.
@@ -62,7 +63,9 @@ the key out of this repo. Empty `heartbeat_url` (the default) turns it off, and 
 App settings, private keys: generate a new one, delete the old one, replace the .pem on the PC. The app has Issues:
 write and Pull requests: write (GitHub needs that one for any comment on a pull request), so a leaked key can also
 edit or close existing issues and pull requests. The local write checks in night_clerk.py do not limit a stolen
-key, which can call GitHub directly. With Contents: read it still can't change code or merge.
+key, which can call GitHub directly. With Contents: read it still can't change code or merge. If the night
+shift's Contents: write was accepted on an installation, a stolen key can push and merge there too: after a leak,
+also take Contents back to read (or uninstall the app) on every installation that accepted it.
 
 ## The starter shelf (job `shelf`)
 
@@ -223,3 +226,42 @@ one comment as an "Explain it back" section, refreshed on each new commit.
 - Only same-repo branches: the gate publishes text only for those.
 - Jargon the model names is kept only if the words are really on the page.
 - Free: LM Studio only. Off switch: a file named `EXPLAIN_BACK_OFF` next to the bot, or `"explain_back": false` in `jobs`.
+
+## The night shift (job `night_shift`)
+
+Keeps work moving when Claude's usage is out for hours or days. Claude stays the only one who decides what merges:
+before it runs dry it writes a **handoff**, the pull requests it already checked, each pinned to the commit it
+checked, plus an `until` time. While the handoff lasts, each full pass does three dull things (plain code, no model):
+
+1. **Merges** a listed pull request only when every box is checked: still open, not a draft, head is the exact
+   commit in the handoff (a new push voids it), GitHub calls it `clean` (required checks and resolved threads),
+   every check on that commit finished green, and CodeRabbit reviewed that commit (`"coderabbit": false` skips that
+   box for a repo without CodeRabbit). It squash-merges pinned to that commit, so GitHub refuses if the head moved.
+   The site (`connabyss.github.io`) is never merged, listed or not: a merge there deploys, and that's CH's call.
+2. **Holds the door**: one honest holding reply on each open item labeled `doorbell` in `holding_reply_repos`
+   that has none yet and wasn't answered by the owner last.
+3. **Writes it down**: every merge and reply goes in `night_clerk.log` and in one comment it keeps editing on the
+   handoff issue, so Claude reads what happened when it's back. If that comment can't be updated, the lines wait and go out with
+   the next pass.
+
+The handoff is `night_shift.json` next to the bot, or, so Claude can leave it from the cloud, the owner's newest
+comment on the issue in `"night_shift_issue": {"repo": "...", "number": N}` that holds the line
+`<!-- night-shift:handoff -->` and one json code block:
+
+```json
+{"until": "2026-12-10T12:00:00Z",
+ "merge": [{"repo": "connabyss/bite", "pr": 375, "sha": "<40-character head commit>"}],
+ "holding_reply_repos": ["connabyss/bite"]}
+```
+
+Only a comment by the repo's owner counts; anyone else's is ignored. A handoff past `until` does nothing, and the off switch and `until` are checked again right before each merge or
+reply, so stopping it stops the next write. Repo names are compared without case, like GitHub does.
+
+- Turn it on: give the Night Clerk app **Contents: write** (the merge needs it; the other jobs still ask for read
+  only) and **Checks: read** (to see every check), accept the new permissions on the installation, then set `"night_shift": true` in `jobs` and `night_shift_issue`, and go live (`"dry_run": false`). In dry run
+  it logs what it would merge and touches nothing.
+- Off switch: a file named `NIGHT_SHIFT_OFF` next to the bot, or `"night_shift": false` in `jobs`.
+- Accept Contents: write only on the installations whose repos the night shift merges in. The off switch stops the
+  bot but leaves that grant on the key: when you stop using the night shift, set Contents back to read in the
+  app's settings too.
+

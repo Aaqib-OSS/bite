@@ -387,7 +387,8 @@ def test_config_merges_jobs(tmp_path):
     assert cfg["app_id"] == "1" and cfg["jobs"] == {"explain": True, "digest": True, "label": False,
                                                     "referee": True, "idea": True, "shelf": False, "teammate": False, "trawl_teammate": False,
                                                     "siege": True, "hunt": False, "wake": False,
-                                                    "hire": False, "taste": False, "scout": False, "explain_back": False}
+                                                    "hire": False, "taste": False, "scout": False, "explain_back": False,
+                                                    "night_shift": False}  # merges nothing until CH turns it on
     assert cfg["dry_run"] is True  # safe until CH turns it on
 
 

@@ -26,6 +26,9 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    # one review per pull request, not one per push (CH 12-09, "speed mode"): a fresh push no longer restarts it.
+    # Need another look after a big change? Comment `@coderabbitai review`.
+    auto_incremental_review: false
   path_filters:
     - "!bite_proof/**"
   path_instructions:

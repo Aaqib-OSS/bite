@@ -1,0 +1,268 @@
+"""Night shift: keeps CH's repos moving while Claude's usage is out for hours or days.
+
+Claude is the only one who merges. Before it runs dry, it writes a handoff: every pull request it already checked,
+pinned to the exact commit it checked, and how long the handoff lasts. While the handoff lasts, Night Clerk's PC
+does three dull things and nothing else:
+
+1. Merges a listed pull request only when every box is checked: it's still open and not a draft, its head is the
+   exact commit in the handoff (any new push voids it), GitHub calls it "clean" (required checks and resolved
+   threads), every check on that commit finished green, and CodeRabbit reviewed that commit. No model decides
+   anything: it's plain code. Site repos (a merge there deploys) are never merged, listed or not.
+2. Posts one honest holding reply on an open item labeled `doorbell`, so nobody who rang meets silence.
+3. Writes down everything it did, in night_clerk.log and in one comment it keeps editing on the handoff issue,
+   so Claude reads it on return.
+
+The handoff: night_shift.json next to this file, or (so Claude can write it from the cloud) the newest comment by
+the owner on the handoff issue that holds the line <!-- night-shift:handoff --> and one ```json block:
+
+    {"until": "2026-12-10T12:00:00Z",
+     "merge": [{"repo": "connabyss/bite", "pr": 375, "sha": "<the head commit Claude checked>", "why": "..."}],
+     "holding_reply_repos": ["connabyss/bite"]}
+
+An expired handoff does nothing: Claude is back. Off: a file named NIGHT_SHIFT_OFF next to this one, or
+jobs.night_shift false. Merging needs the app's "Contents: write" permission; without it GitHub says no and the
+log says so.
+"""
+import json
+import re
+import time
+import urllib.error
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OFF = "NIGHT_SHIFT_OFF"
+HANDOFF_FILE = "night_shift.json"
+HANDOFF_MARK = "<!-- night-shift:handoff -->"
+LOG_MARK = "<!-- night-shift:log -->"
+HOLD_MARK = "<!-- night-shift:holding -->"
+NEVER = {"connabyss/connabyss.github.io"}  # merging there deploys the site: always CH's call (names kept lower case)
+REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+SHA = re.compile(r"[0-9a-f]{40}")
+GREEN = {"success", "skipped", "neutral"}
+PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read", "metadata": "read"}
+HOLDING = ("Thanks for the ping! The maintainer's helper is away for a few hours. This is written down, and you'll "
+           "get a real reply when it's back.")
+
+
+def stamp(text):
+    return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_handoff(text):
+    """The handoff dict from a comment or file, or None. Anything malformed is dropped, never guessed at."""
+    m = re.search(r"```json\s*\n(.*?)\n```", text, re.S)
+    try:
+        data = json.loads(m.group(1) if m else text)
+        until = stamp(data["until"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    merge, holding = data.get("merge"), data.get("holding_reply_repos")
+    if not isinstance(merge, list) or not isinstance(holding or [], list):
+        return None  # "merge": 375 or a string: not a handoff anyone meant
+    items = []
+    for it in merge:
+        try:
+            # GitHub reads owner/name without case: keep them lower case so the site ban can't be spelled around
+            repo, pr, sha = str(it["repo"]).lower(), int(it["pr"]), str(it["sha"]).lower()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if REPO.fullmatch(repo) and SHA.fullmatch(sha) and pr > 0:
+            items.append({"repo": repo, "pr": pr, "sha": sha, "coderabbit": it.get("coderabbit", True) is not False})
+    holds = [r.lower() for r in holding or [] if isinstance(r, str) and REPO.fullmatch(r)]
+    return {"until": until, "merge": items, "holding_reply_repos": holds}
+
+
+def read_handoff(cfg, gh_for):
+    """The local file first, else the owner's newest marked comment on the handoff issue."""
+    local = HERE / HANDOFF_FILE
+    if local.exists():
+        return parse_handoff(local.read_text(encoding="utf-8"))
+    where = cfg.get("night_shift_issue") or {}
+    repo, number = str(where.get("repo", "")), int(where.get("number") or 0)
+    if not REPO.fullmatch(repo) or number <= 0:
+        return None
+    owner = repo.split("/")[0].lower()
+    comments = gh_for(repo).pages(f"/repos/{repo}/issues/{number}/comments")
+    for c in reversed(comments):
+        if (c.get("user") or {}).get("login", "").lower() == owner and HANDOFF_MARK in (c.get("body") or ""):
+            return parse_handoff(c["body"])
+    return None
+
+
+class MergeOnly:
+    """A GitHub client that may merge only the pull requests in the handoff, each only at its listed commit."""
+
+    def __init__(self, gh, allowed):
+        self.gh, self.allowed = gh, allowed  # {(repo, pr): sha}
+
+    def get(self, path):
+        return self.gh.get(path)
+
+    def pages(self, path, limit=10):
+        return self.gh.pages(path, limit)
+
+    def merge(self, repo, pr, sha):
+        repo = repo.lower()
+        if self.allowed.get((repo, pr)) != sha or repo in NEVER:
+            raise PermissionError(f"night shift may not merge {repo}#{pr} at {sha[:7]}")
+        return self.gh.call("PUT", f"/repos/{repo}/pulls/{pr}/merge", {"merge_method": "squash", "sha": sha})
+
+
+def ready(gh, item):
+    """(True, "") when every box is checked, else (False, the first box that isn't)."""
+    repo, pr, sha = item["repo"].lower(), item["pr"], item["sha"]
+    if repo in NEVER:
+        return False, "site repo: a merge there deploys, so it's always CH's call"
+    p = gh.get(f"/repos/{repo}/pulls/{pr}")
+    if p.get("state") != "open" or p.get("merged"):
+        return False, "not open any more"
+    if p.get("draft"):
+        return False, "a draft"
+    if (p.get("head") or {}).get("sha") != sha:
+        return False, "new commits since Claude checked it"
+    if p.get("mergeable_state") != "clean":
+        return False, f"GitHub says {p.get('mergeable_state')!r}, not clean"
+    runs, page, total = [], 1, 0
+    while True:  # every check, not just the first 100: a red one on page 2 still counts
+        got = gh.get(f"/repos/{repo}/commits/{sha}/check-runs?per_page=100&page={page}")
+        runs += got.get("check_runs") or []
+        total = max(total, int(got.get("total_count") or 0))
+        if len(runs) >= total or not got.get("check_runs") or page >= 10:
+            break
+        page += 1
+    if not runs:
+        return False, "no checks ran"
+    if len(runs) < total:  # a check it couldn't read might be red, so it doesn't count as green
+        return False, f"read {len(runs)} of {total} checks"
+    waiting = [r.get("name") for r in runs if r.get("status") != "completed" or r.get("conclusion") not in GREEN]
+    if waiting:
+        return False, f"check not green yet: {waiting[0]}"
+    if item["coderabbit"]:
+        reviews = gh.pages(f"/repos/{repo}/pulls/{pr}/reviews")
+        if not any((r.get("user") or {}).get("login") == "coderabbitai[bot]" and r.get("commit_id") == sha
+                   for r in reviews):
+            return False, "no CodeRabbit review on that commit yet"
+    return True, ""
+
+
+def hold(gh, repo, dry_run, log, stopped=lambda: False):
+    """One holding reply on each open doorbell item that has none and wasn't answered by the owner last. One item
+    failing doesn't lose the replies already posted: they're returned for the log."""
+    owner, done = repo.split("/")[0].lower(), []
+    for item in gh.pages(f"/repos/{repo}/issues?state=open&labels=doorbell", limit=2):
+        number = item["number"]
+        try:
+            comments = gh.pages(f"/repos/{repo}/issues/{number}/comments")
+            # only a bot's marker counts: anyone can paste the marker into a comment
+            if any(HOLD_MARK in (c.get("body") or "") and (c.get("user") or {}).get("type") == "Bot" for c in comments):
+                continue
+            if comments and (comments[-1].get("user") or {}).get("login", "").lower() == owner:
+                continue  # already answered
+            if stopped():
+                break
+            if dry_run:
+                log(f"night shift (dry run): would post a holding reply on {repo}#{number}")
+                continue
+            gh.gh.call("POST", f"/repos/{repo}/issues/{number}/comments", {"body": f"{HOLDING}\n\n{HOLD_MARK}"})
+            log(f"night shift: holding reply on {repo}#{number}")
+            done.append(f"holding reply on {repo}#{number}")
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+            log(f"~ night shift: holding reply skipped on {repo}#{number} this pass: {e}")
+    return done
+
+
+def write_log(cfg, gh_for, lines, now, dry_run):
+    """Add what happened to the night shift's one log comment on the handoff issue (posted once, then edited)."""
+    where = cfg.get("night_shift_issue") or {}
+    repo, number = str(where.get("repo", "")), int(where.get("number") or 0)
+    if dry_run or not lines or not REPO.fullmatch(repo) or number <= 0:
+        return
+    gh = gh_for(repo)
+    mine = [c for c in gh.pages(f"/repos/{repo}/issues/{number}/comments") if LOG_MARK in (c.get("body") or "")
+            and (c.get("user") or {}).get("type") == "Bot"]
+    new = "\n".join(f"- {iso(now)} {x}" for x in lines)
+    if mine:
+        old = mine[-1]["body"].replace(LOG_MARK, "").rstrip()
+        gh.gh.call("PATCH", f"/repos/{repo}/issues/comments/{mine[-1]['id']}", {"body": f"{old}\n{new}\n\n{LOG_MARK}"})
+    else:
+        gh.gh.call("POST", f"/repos/{repo}/issues/{number}/comments",
+                   {"body": f"**Night shift log** (what ran while Claude was out)\n\n{new}\n\n{LOG_MARK}"})
+
+
+def run(cfg, state, now, log, token_for, clock=time.time):
+    """One pass. token_for(repo) gives a GitHub client with PERMISSIONS for that repo. The off switch and the
+    handoff's end are checked again, with a fresh clock, right before every write: stopping it stops new writes."""
+    if not cfg.get("jobs", {}).get("night_shift") or (HERE / OFF).exists():
+        return []
+    dry_run = bool(cfg.get("dry_run", True))
+    st = state.setdefault("night_shift", {})
+    for key, empty in (("merged", []), ("said", {}), ("pending", [])):
+        st.setdefault(key, empty)
+    try:
+        handoff = read_handoff(cfg, token_for)
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        log(f"~ night shift: couldn't read the handoff: {e}")
+        return []
+    if not handoff or max(now, clock()) > handoff["until"]:
+        # no handoff, or it ran out: Claude does the merging again. Log lines a failed update left behind still go out.
+        flush(cfg, token_for, st, [], now, dry_run, log)
+        return []
+    allowed = {(i["repo"], i["pr"]): i["sha"] for i in handoff["merge"]}
+
+    def stopped():
+        return (HERE / OFF).exists() or max(now, clock()) > handoff["until"]
+
+    lines = []
+    for item in handoff["merge"]:
+        key = f"{item['repo']}#{item['pr']}@{item['sha']}"
+        if key in st["merged"]:
+            continue
+        try:
+            gh = MergeOnly(token_for(item["repo"]), allowed)
+            ok, why = ready(gh, item)
+            if not ok:
+                if st["said"].get(key) != why:  # say each reason once, not every five minutes
+                    log(f"night shift: {item['repo']}#{item['pr']} waits: {why}")
+                    st["said"][key] = why
+                continue
+            if dry_run:
+                log(f"night shift (dry run): would merge {item['repo']}#{item['pr']} at {item['sha'][:7]}")
+                continue
+            if stopped():
+                log("night shift: stopped (off switch, or the handoff ran out) before the next merge")
+                break
+            gh.merge(item["repo"], item["pr"], item["sha"])
+            st["merged"].append(key)
+            log(f"night shift: merged {item['repo']}#{item['pr']} at {item['sha'][:7]}")
+            lines.append(f"merged {item['repo']}#{item['pr']} at `{item['sha'][:7]}`")
+        except (urllib.error.URLError, OSError, ValueError, KeyError, PermissionError) as e:
+            log(f"~ night shift: {item['repo']}#{item['pr']} skipped this pass: {e}")
+    for repo in handoff["holding_reply_repos"]:
+        try:
+            lines += hold(MergeOnly(token_for(repo), {}), repo, dry_run, log, stopped)
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+            log(f"~ night shift: holding replies skipped on {repo} this pass: {e}")
+    return flush(cfg, token_for, st, lines, now, dry_run, log)
+
+
+def flush(cfg, token_for, st, lines, now, dry_run, log):
+    """Send log lines left from a failed update, then this pass's, to the handoff issue. Left-over lines go only to
+    the issue they were meant for: if night_shift_issue changed since, they stay in the local log and are dropped."""
+    where = cfg.get("night_shift_issue") or {}
+    issue = f"{str(where.get('repo', '')).lower()}#{where.get('number') or 0}"
+    if st["pending"] and st.get("pending_issue") not in (None, issue):
+        log(f"~ night shift: dropped {len(st['pending'])} log line(s) meant for {st['pending_issue']}, not {issue}")
+        st["pending"] = []
+    lines = st["pending"] + lines
+    try:
+        write_log(cfg, lambda r: MergeOnly(token_for(r), {}), lines, now, dry_run)
+        st["pending"], st["pending_issue"] = [], None
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        st["pending"], st["pending_issue"] = lines, issue  # sent on the next pass, so the issue log ends up complete
+        log(f"~ night shift: couldn't update the log comment, will retry: {e}")
+    return lines

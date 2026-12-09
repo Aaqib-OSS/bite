@@ -32,7 +32,7 @@ env:
   NAME: Bite
   RELEASE_NOTE: "It goes out in the next Bite release, and you'll be thanked by name in its notes."
   PLAYGROUND: ""  # changed files that show up in the playground (a grep -E pattern, empty: none)
-  AUTO: "<sub>This hello is automatic. A real reply from me is on its way.</sub>"
+  AUTO: "<sub>This hello is automatic.</sub>"
   # One optional question for first-timers. Answers that say how they got here are collected by the daily
   # Insights run in connabyss/connabyss (the marker finds this comment); nobody is ever asked twice.
   ASK: "One question, only if you feel like it: what brought you here? A search, a link, a post, a friend, an AI agent? A few words help me learn how people find this project. Skipping it is totally fine."
@@ -149,10 +149,13 @@ jobs:
               issues=$(gh api -X GET search/issues -f q="repo:$REPO author:$author is:issue created:<$created" --jq .total_count)
               prs=$(gh api -X GET search/issues -f q="repo:$REPO author:$author is:pull-request created:<$created" --jq .total_count)
               if [ $((issues + prs)) -gt 0 ]; then continue; fi
-              # the maintainer already commented or reviewed: a hello that says a reply is on its way would read backwards
+              # the maintainer already commented or reviewed: a "thanks, I'll review it soon" hello would read backwards
               if grep -qF "$owner_mark" <<<"$said"; then echo "#$number: @$OWNER_LOGIN already replied"; continue; fi
-              reviews=$(gh api --paginate "repos/$REPO/pulls/$number/reviews?per_page=100" --jq ".[] | select(.user.login == \"$OWNER_LOGIN\") | .id") || continue
-              if [ -n "$reviews" ]; then echo "#$number: @$OWNER_LOGIN already reviewed"; continue; fi
+              # CodeRabbit's review already landed: a cheerful hello squeezed between its findings reads like it missed
+              # them (CH on bite #371). Its quick summary comment doesn't count, only a review with findings.
+              reviews=$(gh api --paginate "repos/$REPO/pulls/$number/reviews?per_page=100" \
+                --jq ".[] | select(.user.login == \"$OWNER_LOGIN\" or .user.login == \"coderabbitai[bot]\") | .id") || continue
+              if [ -n "$reviews" ]; then echo "#$number: @$OWNER_LOGIN or CodeRabbit already reviewed"; continue; fi
               body="Hi @$author, thanks for your first pull request to Bite! 🎉 CI runs the tests on Linux, Windows and macOS, and if anything goes red, the log says why. I'll review it soon.
 
           The [contributing guide]($GUIDE) has the short checklist, and [Discussions]($DISCUSS) is open for any questions.

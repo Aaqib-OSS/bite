@@ -52,6 +52,7 @@ import pf_teammate  # noqa: E402  (lives next to this file)
 import trawl_teammate  # noqa: E402  (lives next to this file)
 import siege_house  # noqa: E402  (lives next to this file)
 import hunt_status  # noqa: E402  (lives next to this file)
+import night_shift  # noqa: E402  (lives next to this file)
 import wake  # noqa: E402  (lives next to this file)
 import explain_back  # noqa: E402  (lives next to this file)
 import ch_sim  # noqa: E402  (lives next to this file)
@@ -86,7 +87,9 @@ DEFAULTS = {
              "trawl_teammate": False, "siege": True, "hunt": False, "wake": False,
              # the org chart's PC seats: monthly hiring (hiring.py), the CH simulator's monthly grade (ch_sim.py),
              # the weekly OEIS research scout (scout.py)
-             "hire": False, "taste": False, "scout": False, "explain_back": False},
+             "hire": False, "taste": False, "scout": False, "explain_back": False,
+             # merges what Claude handed off while its usage is out (night_shift.py); off until CH turns it on
+             "night_shift": False},
     "dry_run": True,
     # the starter shelf runs on the first pass at or after this hour, PC time, with up to shelf_tries model
     # answers per repo per day; it keeps fresh copies of the repos here to check ideas against
@@ -108,6 +111,8 @@ DEFAULTS = {
     # wake.py: workflows to start when GitHub's timer skipped them, as {"repo", "workflow", "every_minutes"};
     # needs the app installed there with Actions: write
     "wake": [],
+    # where Claude leaves the night shift's handoff from the cloud, and where the shift writes its log
+    "night_shift_issue": {},
     # explain_back.py: a stranger's read (local model) of the pages a pull request changes, from the ship gate's
     # text on each repo's gate-shots branch. Repos not in "repos" get only this job (the app must be installed).
     "explain_back_repos": [],
@@ -197,12 +202,15 @@ def write_allowed(method, path):
 
 
 class GitHub:
-    def __init__(self, token=None, scheme="token"):
+    def __init__(self, token=None, scheme="token", extra_rules=()):
         self.token, self.scheme = token, scheme
+        self.extra_rules = tuple(extra_rules)  # only night_shift.py adds one: merging a pull request
         self.rejected = False  # GitHub said 401 to this token: the jobs catch the error, the token cache reads this
 
     def call(self, method, path, data=None, accept="application/vnd.github+json"):
-        if not write_allowed(method, path.split("?")[0]):
+        bare = path.split("?")[0]
+        if not write_allowed(method, bare) and not any(method == m and re.fullmatch(p, bare)
+                                                        for m, p in self.extra_rules):
             raise PermissionError(f"Night Clerk does not do {method} {path}")
         req = urllib.request.Request(API + path, method=method,
                                      data=json.dumps(data).encode() if data is not None else None)
@@ -1266,6 +1274,13 @@ def main(argv=None):
     def wake_token(repo):  # only Actions: write, only for the workflows wake.py starts
         return cached(tokens, ("wake", repo), lambda: install_token(cfg, repo, {"actions": "write", "metadata": "read"}))
 
+    def shift_token(repo):  # the only client that may merge, and night_shift.py lets it merge only what's handed off
+        def make():
+            gh = install_token(cfg, repo, night_shift.PERMISSIONS)
+            gh.extra_rules = (("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/merge"),)
+            return gh
+        return cached(tokens, ("night_shift", repo), make)
+
     next_full = 0.0
     while True:
         now = time.time()
@@ -1278,6 +1293,7 @@ def main(argv=None):
         run_repos(cfg, brain, state, now, log, token_for=token_for, quick=quick)
         if not quick:
             wake.run(cfg, state, now, log, wake_token)
+            night_shift.run(cfg, state, now, log, shift_token)
         if not cfg["dry_run"]:
             save_state(state_path, state)  # a dry run remembers nothing, so going live posts everything it showed
         if not quick and not cfg["dry_run"]:
