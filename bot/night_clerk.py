@@ -53,6 +53,7 @@ import trawl_teammate  # noqa: E402  (lives next to this file)
 import siege_house  # noqa: E402  (lives next to this file)
 import hunt_status  # noqa: E402  (lives next to this file)
 import wake  # noqa: E402  (lives next to this file)
+import explain_back  # noqa: E402  (lives next to this file)
 import ch_sim  # noqa: E402  (lives next to this file)
 import hiring  # noqa: E402  (lives next to this file)
 import scout  # noqa: E402  (lives next to this file)
@@ -85,7 +86,7 @@ DEFAULTS = {
              "trawl_teammate": False, "siege": True, "hunt": False, "wake": False,
              # the org chart's PC seats: monthly hiring (hiring.py), the CH simulator's monthly grade (ch_sim.py),
              # the weekly OEIS research scout (scout.py)
-             "hire": False, "taste": False, "scout": False},
+             "hire": False, "taste": False, "scout": False, "explain_back": False},
     "dry_run": True,
     # the starter shelf runs on the first pass at or after this hour, PC time, with up to shelf_tries model
     # answers per repo per day; it keeps fresh copies of the repos here to check ideas against
@@ -107,6 +108,9 @@ DEFAULTS = {
     # wake.py: workflows to start when GitHub's timer skipped them, as {"repo", "workflow", "every_minutes"};
     # needs the app installed there with Actions: write
     "wake": [],
+    # explain_back.py: a stranger's read (local model) of the pages a pull request changes, from the ship gate's
+    # text on each repo's gate-shots branch. Repos not in "repos" get only this job (the app must be installed).
+    "explain_back_repos": [],
     # only the model the other jobs already keep loaded: asking another one makes LM Studio swap it out on a
     # 12 GB card, and every other job fails until it's back (seen on the first night)
     "siege_models": ["openai/gpt-oss-20b"],
@@ -263,6 +267,9 @@ def app_jwt(app_id, key_path, now=None):
                          # no console window flashing up each pass when the clerk runs hidden (pythonw)
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     return f"{head}.{body}.{b64(sig)}"
+
+
+EXPLAIN_BACK_PERMISSIONS = {"pull_requests": "write", "metadata": "read"}
 
 
 def install_token(cfg, repo, permissions=None):
@@ -493,7 +500,8 @@ REF_CALLS = ("fix it", "skip it", "maintainer decides")
 CARD = "<!-- night-clerk -->"
 CUT = "<!-- night-clerk:cut -->"
 MOVED = "<!-- night-clerk:moved -->\n<sub>Night Clerk moved this note into its one comment on this page.</sub>"
-CARD_ORDER = ("<!-- night-clerk:pf-teammate -->", "<!-- night-clerk:trawl-teammate -->", REF_MARK, MARK)
+CARD_ORDER = ("<!-- night-clerk:pf-teammate -->", "<!-- night-clerk:trawl-teammate -->", REF_MARK, MARK,
+              explain_back.MARK)
 
 
 def card_sections(body):
@@ -681,7 +689,7 @@ class Clerk:
         self.retry_retirements()
         for repo in self.cfg["repos"]:
             for job in ("explain", "label", "referee", "idea", "shelf", "teammate", "trawl_teammate", "siege", "hunt",
-                        "hire", "taste", "scout"):
+                        "hire", "taste", "scout", "explain_back"):
                 if self.cfg["jobs"].get(job):
                     try:
                         getattr(self, f"{job}_all")(repo)
@@ -1077,6 +1085,10 @@ class Clerk:
         pf_teammate.run(self, repo)
 
     # the Siege house models (siege_house.py): local models attack Past Forever's Siege, one loop each a day
+    # explain it back (explain_back.py): a stranger's read of the pages a pull request changes
+    def explain_back_all(self, repo):
+        explain_back.run(self, repo, clean=clean)
+
     def siege_all(self, repo):
         siege_house.run(self, repo)
 
@@ -1167,6 +1179,16 @@ def run_repos(cfg, brain, state, now, log, token_for=None, quick=False):
             forget(repo)  # it may have been the token: ask for a fresh one next time
         if getattr(gh, "rejected", False):  # a 401 the jobs caught and logged themselves
             forget(repo)
+    if quick or not cfg["jobs"].get("explain_back"):
+        return
+    for repo in [r for r in cfg.get("explain_back_repos", []) if r not in cfg["repos"]]:  # this job only
+        try:
+            # this job only lists pull requests and posts or edits one comment on them: it asks for no more than that
+            Clerk({**cfg, "repos": [repo]}, token_for(cfg, repo, EXPLAIN_BACK_PERMISSIONS), brain, state, now,
+                  log).explain_back_all(repo)
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+            log(f"~ explain-back skipped {repo} this pass: {e}")
+            forget(repo)
 
 
 def cached(tokens, key, make, now=None):
@@ -1232,12 +1254,14 @@ def main(argv=None):
     started = time.time()
     tokens = {}
 
-    def token_for(cfg, repo):  # app tokens last an hour: reuse one for 50 minutes instead of asking every minute
-        if repo not in tokens or tokens[repo][0] < time.time():
-            tokens[repo] = (time.time() + 3000, install_token(cfg, repo))
-        return tokens[repo][1]
+    def token_for(cfg, repo, permissions=None):  # app tokens last an hour: reuse one for 50 minutes, not one a minute
+        key = repo if permissions is None else (repo, tuple(sorted(permissions.items())))
+        if key not in tokens or tokens[key][0] < time.time():
+            tokens[key] = (time.time() + 3000, install_token(cfg, repo, permissions) if permissions
+                           else install_token(cfg, repo))
+        return tokens[key][1]
 
-    token_for.forget = lambda repo: tokens.pop(repo, None)
+    token_for.forget = lambda repo: [tokens.pop(k) for k in list(tokens) if k == repo or k[:1] == (repo,)]
 
     def wake_token(repo):  # only Actions: write, only for the workflows wake.py starts
         return cached(tokens, ("wake", repo), lambda: install_token(cfg, repo, {"actions": "write", "metadata": "read"}))

@@ -1,0 +1,17 @@
+{
+  "_why": "Pages the ship gate looks at on every pull request that touches them (.github/workflows/ship-gate.yml). To allow a known problem, add {\"page\", \"check\", \"match\", \"why\"} to ignore; the why shows in the summary.",
+  "pages": [
+    {
+      "name": "README",
+      "markdown": "README.md"
+    }
+  ],
+  "min_tap": {
+    "phone": 44,
+    "desktop": 24
+  },
+  "crowd_words": 70,
+  "min_font_px": 12,
+  "min_image_text_px": 7,
+  "ignore": []
+}

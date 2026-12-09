@@ -41,7 +41,7 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
    https://github.com/settings/apps/new?name=night-clerk-bite&description=Keeps%20the%20ledger%20after%20hours.%20A%20bot%20on%20CH%27s%20PC.&url=https://github.com/connabyss/bite/blob/main/bot/NIGHT_CLERK.md&public=false&webhook_active=false&issues=write&pull_requests=write&contents=read&metadata=read
 2. On the app's page: note the **App ID**, then **Generate a private key**. A .pem file downloads.
 3. **Install App**, pick **Only select repositories**, choose `connabyss/bite`, `connabyss/trawl` and `connabyss/past-forever`.
-4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, `hiring.py`, `ch_sim.py`, `scout.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
+4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, `hiring.py`, `ch_sim.py`, `scout.py`, `explain_back.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
    `night_clerk.example.json` with the App ID) in one folder, e.g. `Desktop\night-clerk`.
 5. Start LM Studio's server with the model (StartQwen.bat does it), then `python night_clerk.py`.
 6. After the first digest opens **The Night Ledger** issue, pin it once on GitHub.
@@ -209,3 +209,17 @@ GitHub's timer did start counts, so nothing runs twice.
 - `every_minutes` is at least 10. Set it a little above the workflow's own schedule (32 for a half-hourly one), so
   GitHub's timer goes first when it works.
 - Off switch: a file named `WAKE_OFF` next to the bot, or `"wake": false` in `jobs`.
+
+## Explain it back (job `explain_back`)
+
+The ship gate (`.github/workflows/ship-gate.yml` in each repo) screenshots every page a pull request changes and
+leaves the page text on that repo's `gate-shots` branch. This job has the local model read that text like a
+stranger who doesn't code: what is this page, what does it want me to do, which words would lose me? Then,
+separately, it compares that blind read with what the pull request says it's for. The answer goes in Night Clerk's
+one comment as an "Explain it back" section, refreshed on each new commit.
+
+- Repos: `explain_back_repos` in night_clerk.json. A repo there that isn't in `repos` gets only this job. The app
+  must be installed on it (Pull requests: write).
+- Only same-repo branches: the gate publishes text only for those.
+- Jargon the model names is kept only if the words are really on the page.
+- Free: LM Studio only. Off switch: a file named `EXPLAIN_BACK_OFF` next to the bot, or `"explain_back": false` in `jobs`.

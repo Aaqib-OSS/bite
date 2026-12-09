@@ -1,0 +1,165 @@
+name: Ship gate
+# Looks at every page this pull request touches the way a stranger would, before anyone shows it to CH:
+# screenshots at phone (390 px) and PC (1280 px) width, plus checks for faint text (also text painted into
+# pictures), tap targets too small to hit, pages that scroll sideways or cut text off, a crowded first phone screen
+# and tiny text. Only problems this pull request ADDS fail the job; older ones are listed, never blocking.
+# Pages and exceptions: .github/ship-gate.json. How it works: .github/ship-gate/gate.py. No AI, no API key.
+on:
+  pull_request:
+    paths:
+      - "README.md"
+      - "docs/**.png"
+      - "docs/**.svg"
+      - "docs/**.gif"
+      - "**.png"
+      - "**.svg"
+      - "**.html"
+      - "**.css"
+      - "**.jpg"
+      - "**.jpeg"
+      - "**.gif"
+      - "**.webp"
+      - ".github/ship-gate.json"
+      - ".github/ship-gate/**"
+      - ".github/workflows/ship-gate.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ship-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04  # Playwright's pinned Chromium supports 24.04; ubuntu-latest moved to 26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      new: ${{ steps.diff.outputs.new }}
+      looked: ${{ steps.diff.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: head
+          fetch-depth: 2
+          persist-credentials: false
+      # "head" is GitHub's trial merge of this PR into today's base branch, so the fair "before" is that merge's
+      # first parent: the base branch as it is now (the event's base.sha can be days old and drag in others' changes)
+      - name: Lay out the base the trial merge sits on
+        id: base
+        if: github.event_name == 'pull_request'
+        run: |
+          git -C head worktree add -q --detach "$GITHUB_WORKSPACE/base" HEAD^1
+          echo "sha=$(git -C base rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: { python-version: "3.12" }
+      - name: Install the browser and OCR
+        run: |
+          python -m pip install --require-hashes -r head/.github/ship-gate/requirements.txt
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y -q tesseract-ocr > /dev/null
+      - name: The gate catches what it should (self-test)
+        run: python head/.github/ship-gate/gate.py selftest
+      - name: Look at this pull request's pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        run: python head/.github/ship-gate/gate.py run --root head --out out --repo "$REPO" --sha "$SHA"
+      - name: Look at the same pages before this pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          python head/.github/ship-gate/gate.py run --root base --config head/.github/ship-gate.json \
+            --out base-out --repo "$GITHUB_REPOSITORY" --sha "$SHA"
+      - name: Compare
+        id: diff
+        env:
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          shots=""
+          if [ "$SAME_REPO" = "true" ] && [ -n "$PR" ]; then
+            shots="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/gate-shots/pr-$PR/"
+          fi
+          set +e
+          python head/.github/ship-gate/gate.py diff out base-out --shots-url "$shots"
+          echo "new=$?" >> "$GITHUB_OUTPUT"
+          [ -z "$shots" ] && cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ github.event.pull_request.head.sha }}" > out/head_sha.txt
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: ship-gate
+          path: out/
+          retention-days: 14
+      - name: Fail on new problems
+        if: github.event_name == 'pull_request' && steps.diff.outputs.new != '0'
+        run: |
+          echo "::error title=ship gate::this pull request adds page problems; see the summary (or allow one with a reason in .github/ship-gate.json)"
+          exit 1
+
+  publish:
+    # Puts this run's screenshots on the gate-shots branch so the summary can show them, and so the "explain it
+    # back" reader (Night Clerk, on CH's PC) can read the page text. Runs none of the pull request's code.
+    needs: look
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.look.outputs.looked == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write       # push to the gate-shots branch only (never main)
+      pull-requests: read   # drop the folders of closed pull requests
+    concurrency:
+      group: ship-gate-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ship-gate
+          path: ${{ runner.temp }}/gate
+      - name: Put the screenshots on gate-shots
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          G="$RUNNER_TEMP/gate"
+          cd "$RUNNER_TEMP"
+          mkdir pub && cd pub
+          git init -q
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          # start empty only when the branch truly isn't there; a failed fetch stops here so other PRs' folders survive
+          set +e; git ls-remote --exit-code --heads origin gate-shots > /dev/null; there=$?; set -e
+          seen=""  # the branch tip this run started from; the push below only lands if nobody moved it since
+          if [ "$there" = 0 ]; then
+            git fetch -q --depth 1 origin gate-shots || { echo "::error::couldn't fetch gate-shots; not publishing"; exit 1; }
+            git checkout -q FETCH_HEAD -- . || { echo "::error::couldn't read gate-shots; not publishing"; exit 1; }
+            seen=$(git rev-parse FETCH_HEAD)
+          elif [ "$there" != 2 ]; then
+            echo "::error::couldn't reach the gate-shots branch; not publishing"; exit 1
+          fi
+          open=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[].number')
+          for d in pr-*; do [ -d "$d" ] || continue; n=${d#pr-}; echo "$open" | grep -qx "$n" || rm -rf "$d"; done
+          rm -rf "pr-$PR" && mkdir "pr-$PR"
+          cp "$G"/shots/*.jpg "pr-$PR/" 2>/dev/null || true
+          cp "$G/findings.json" "$G/summary.md" "pr-$PR/"
+          python3 - "$G/findings.json" "pr-$PR/text.json" "$HEAD_SHA" "$PR" <<'PY'
+          import json, sys
+          f = json.load(open(sys.argv[1]))
+          pages = {p: {"error": e["error"]} if e.get("error") else e.get("text", {}) for p, e in f["pages"].items() if not e.get("skipped")}
+          json.dump({"head_sha": sys.argv[3], "pr": int(sys.argv[4]), "pages": pages}, open(sys.argv[2], "w"), indent=1)
+          PY
+          printf '# Ship gate screenshots\nOne folder per open pull request, replaced on every run (.github/workflows/ship-gate.yml).\n' > README.md
+          git checkout -q --orphan gate-shots-new
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898828+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Ship gate screenshots for #$PR"
+          git push -q --force-with-lease="gate-shots:$seen" origin HEAD:gate-shots
+          cat "pr-$PR/summary.md" >> "$GITHUB_STEP_SUMMARY"
