@@ -260,3 +260,16 @@ def test_hiring_vote_prompt_falls_back_to_the_note_when_a_seat_has_no_what(monke
     monkeypatch.setattr(hiring.ch_sim, "vote", lambda cfg, text: (asked.append(text), (None, ""))[1])
     hiring.run(FakeClerk(FakeGH()), "connabyss/bite")
     assert asked and "no record of where each image/sound came from" in asked[0], asked
+
+
+def test_job_posts_never_write_a_bare_number_github_would_link_to_an_issue():
+    # "seat #11" linked to bite's old "Test issue #11" (CH caught it twice). Only the seat's own issue link may
+    # carry a number; ranks are written as words.
+    import re
+    seat = {"name": "Asset librarian", "rank": 11, "runs_on": "A", "issue": "https://github.com/connabyss/bite/issues/365",
+            "note": "no license receipts", "move": "one receipt per asset"}
+    for rank, word in ((11, "the 11th seat"), (1, "the 1st seat"), (22, "the 22nd seat"), (103, "the 103rd seat")):
+        body = hiring.post_body("2026-12", dict(seat, rank=rank), "")
+        assert word in body
+        assert not re.search(r"(?<![\w/&])#\d", body), body
+    assert not re.search(r"(?<![\w/&])#\d", hiring.comment_body("2026-12"))

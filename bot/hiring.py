@@ -49,9 +49,17 @@ def facts(seat):
     return "".join(f"- **{k}:** {v}\n" for k, v in rows if v and v != "nobody")
 
 
+def ordinal(n):
+    """11 -> "the 11th". Never "#11": GitHub links a bare #11 to issue 11 (CH caught it twice)."""
+    if not isinstance(n, int):
+        return "an open"
+    suf = "th" if n % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"the {n}{suf}"
+
+
 def post_body(month, seat, vote_line):
     return (f"<!-- night-clerk:hiring:{month} -->\n**Hiring this month: {seat['name']}** "
-            f"({seat.get('dept', 'the company')}, seat #{seat.get('rank')} on the [org chart]"
+            f"({seat.get('dept', 'the company')}, {ordinal(seat.get('rank'))} seat on the [org chart]"
             "(https://connabyss.github.io/room/#f-seats))\n\n"
             + facts(seat) +
             f"- **Runs on:** {'GitHub Actions' if seat['runs_on'] == 'A' else 'the maintainer PC, with a local model'} "
