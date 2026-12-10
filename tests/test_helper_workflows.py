@@ -28,3 +28,19 @@ def test_the_paid_helper_bots_moved_to_night_clerk():
         assert not (scripts / gone).exists(), gone
     clerk = (FLOWS.parent.parent / "bot" / "night_clerk.py").read_text(encoding="utf-8")
     assert "def referee(" in clerk and "def idea_all(" in clerk
+
+
+def test_a_crash_find_opens_an_issue_but_a_security_find_stays_private():
+    # 12-09: the crash hunt found a real crash (fixed in #383), but the run only emailed the maintainer and the next
+    # random run passed, so the find nearly vanished. A crash is a plain bug: it opens one public issue outside pull
+    # requests. The security hunt (job "hunt") must never write its find anywhere public (SECURITY.md).
+    text = (FLOWS / "fuzz.yml").read_text(encoding="utf-8")
+    hunt, rest = text.split("\n  crashes:\n", 1)
+    crashes, report = rest.split("\n  report:\n", 1)
+    assert "gh issue create" not in hunt and "issues: write" not in hunt and "upload-artifact" not in hunt
+    # only the report job, which runs none of Bite's code, may write issues
+    assert "issues: write" not in crashes and "gh issue create" not in crashes and "name: crash" in crashes
+    assert "needs: crashes" in report and "github.event_name != 'pull_request'" in report
+    assert "issues: write" in report and "gh issue create" in report and "actions/checkout" not in report
+    assert "--label fuzz --state open" in report  # one open issue at a time, not one per run
+    assert "for t in 1 2 3" in report  # a failed lookup is retried, never read as "already open"

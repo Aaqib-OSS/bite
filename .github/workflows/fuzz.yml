@@ -10,6 +10,8 @@ name: fuzz
 # A second job runs tests/fuzz_parsers.py, which hunts plain crashes in everything that reads text Bite didn't
 # write (MCP messages, the live hook's transcript, test output, commit titles, source files, diffs, .bite.ini).
 # A crash there is a bug, not a way past a security line, so its traceback is printed to help fix it.
+# Outside pull requests, a crash also opens one public "fuzz" issue (or waits if one is open): the next weekly run is
+# random and may pass, so a find that only failed one run used to vanish without anyone acting on it (12-09).
 on:
   schedule:
     - cron: "29 6 * * 3"   # Wednesdays 06:29 UTC
@@ -65,6 +67,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: coverage-guided crash hunt (Atheris)
+        id: crash
         shell: bash
         run: |
           python -m pip install --require-hashes --no-deps -r .github/requirements/atheris.txt
@@ -77,5 +80,47 @@ jobs:
             # Not a security line: show the crash so it can be fixed (add the input to tests/test_fuzz_finds.py).
             grep -v -E '^(#[0-9]+|INFO:|WARNING:)' parsers.log | tail -n 60
             echo "::error::The crash hunt found an input that makes Bite raise. The traceback is above."
+            grep -v -E '^(#[0-9]+|INFO:|WARNING:)' parsers.log | tail -n 60 > crash.txt
           fi
           exit "$status"
+      - name: keep the crash for the report job
+        if: failure() && github.event_name != 'pull_request' && hashFiles('crash.txt') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: crash
+          path: crash.txt
+          retention-days: 7
+
+  report:
+    # Only this job can write issues, and it runs none of Bite's code: it reads the crash text and opens one issue.
+    needs: crashes
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # one issue for a crash find; never the security hunt's (it uploads nothing)
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        continue-on-error: true  # no crash text means the job failed for another reason: the failed run says so
+        with:
+          name: crash
+      - name: open one issue for the crash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -f crash.txt ] || { echo "no crash text: the crash job failed before the hunt"; exit 0; }
+          gh label create fuzz --repo "$REPO" --color d93f0b --description "Found by the weekly fuzz run" 2>/dev/null || true
+          # a failed lookup must not read as "one is already open": try 3 times, and open the issue if it never answers
+          open=""
+          for t in 1 2 3; do
+            if open=$(gh issue list --repo "$REPO" --label fuzz --state open --json number --jq length); then break; fi
+            open=""; sleep $((t * 10))
+          done
+          if [ -n "$open" ] && [ "$open" != "0" ]; then
+            echo "a fuzz issue is already open: not opening another"; exit 0; fi
+          { echo "The weekly crash hunt found an input that makes Bite raise. Run: $RUN"; echo
+            echo "Fix it, then add the input to tests/test_fuzz_finds.py so it stays fixed."; echo
+            echo '~~~text'; cat crash.txt; echo '~~~'; } > body.md
+          gh issue create --repo "$REPO" --label fuzz --title "fuzz: the crash hunt found an input that makes Bite raise" --body-file body.md

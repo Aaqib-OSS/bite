@@ -647,6 +647,24 @@ def referee_body(sha, voices, answer, who, unread=0, clipped=False):
     return "\n".join(lines)
 
 
+IDEA_TITLE = re.compile(r"\*\*Idea of the week\*\* · \S+[ \t]*\n[ \t]*\n\*\*(.+?)\*\*")
+
+
+def idea_words(title):
+    return {w for w in re.findall(r"[a-z0-9]+", str(title).lower()) if len(w) > 2}
+
+
+def idea_repeats(title, past):
+    """True when a new idea's title says what an earlier one said (12-10: bite's W49 and W50 ideas had the same title,
+    PF's two were the same idea reworded). Same if most of the shorter title's words are in the other one."""
+    new = idea_words(title)
+    for old in past:
+        o = idea_words(old)
+        if new and o and len(new & o) / min(len(new), len(o)) >= 0.75:
+            return True
+    return False
+
+
 def idea_body(week, answer, who):
     return "\n".join([f"**Idea of the week** · {week}", "",
                       f"**{clean(answer['title'], 120)}**", "",
@@ -1072,12 +1090,33 @@ class Clerk:
                   if "pull_request" not in i and i["number"] != self.ledger_number(repo)][:30]
         merged = [p["title"] for p in self.gh.pages(f"/repos/{repo}/pulls?state=closed&sort=updated&direction=desc",
                                                     limit=1) if p.get("merged_at")][:15]
+        past = []  # every idea the bot itself posted on this ledger (only its own comments count)
+        if self.ledger_number(repo):
+            past = [m.group(1) for c in self.gh.pages(f"/repos/{repo}/issues/{self.ledger_number(repo)}/comments",
+                                                      limit=20)
+                    if (c.get("user") or {}).get("login") == self.cfg["bot_login"]
+                    for m in IDEA_TITLE.finditer(c.get("body") or "")]
         prompt = (f"README (start):\n{readme}\n\nOpen issues:\n" + "\n".join(f"- {t}" for t in issues or ["(none)"])
-                  + "\n\nRecently merged:\n" + "\n".join(f"- {t}" for t in merged or ["(none)"]))
+                  + "\n\nRecently merged:\n" + "\n".join(f"- {t}" for t in merged or ["(none)"])
+                  + ("\n\nAlready suggested in past weeks (pick something different):\n"
+                     + "\n".join(f"- {t}" for t in past[-12:]) if past else ""))
         answer = self.brain.local(IDEA_SYSTEM.format(about=self.about(repo)), prompt, IDEA_SCHEMA)
         if not all(clean(answer.get(k)) for k in ("title", "why", "where")):
             self.log(f"{repo}: the weekly idea was missing a part; trying again next pass")
             return
+        if idea_repeats(answer["title"], past):
+            seen = rs.get("idea_repeats") if isinstance(rs.get("idea_repeats"), dict) else {}
+            tries = (seen.get("n", 0) if seen.get("week") == week else 0) + 1  # a new week starts its own count
+            rs["idea_repeats"] = {"week": week, "n": tries}
+            if tries < 3:
+                self.log(f"{repo}: the weekly idea repeated an earlier one ({clean(answer['title'], 80)}); "
+                         "trying again next pass")
+                return
+            self.log(f"{repo}: the weekly idea repeated an earlier one 3 times; no idea this week")
+            rs["last_idea_week"] = week
+            rs.pop("idea_repeats", None)
+            return
+        rs.pop("idea_repeats", None)
         who = f"a local model ({self.cfg['lmstudio_model'].split('/')[-1]})"
         self.write(self.gh.post, f"/repos/{repo}/issues/{self.ledger(repo)}/comments",
                    {"body": idea_body(week, answer, who)})
