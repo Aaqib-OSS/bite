@@ -234,6 +234,8 @@ def run(gh_for, items, st, owner, never, dry_run, log, stopped):
         key = f"{item['repo']}#{item['pr']}@{item['sha']}"
         if key in st["suggest_done"]:
             continue
+        if any(r.get("repo") == item["repo"] and r.get("pr") == item["pr"] for r in st.get("fix_watch") or []):
+            continue  # the night shift's own sandbox fix there is still being watched: no write on top of it
         if stopped():
             break
         rec = {"repo": item["repo"], "pr": item["pr"], "branch": None, "head": item["sha"], "files": {}}

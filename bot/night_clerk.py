@@ -89,7 +89,10 @@ DEFAULTS = {
              # the weekly OEIS research scout (scout.py)
              "hire": False, "taste": False, "scout": False, "explain_back": False,
              # merges what Claude handed off while its usage is out (night_shift.py); off until CH turns it on
-             "night_shift": False},
+             "night_shift": False,
+             # the night shift sorts every open pull request itself, merges what's ready, tries sandbox fixes on our
+             # own and pings the owner at ping_hour (night_sort.py, night_fix.py); off until CH turns it on
+             "night_sort": False},
     "dry_run": True,
     # the starter shelf runs on the first pass at or after this hour, PC time, with up to shelf_tries model
     # answers per repo per day; it keeps fresh copies of the repos here to check ideas against
@@ -113,6 +116,26 @@ DEFAULTS = {
     "wake": [],
     # where Claude leaves the night shift's handoff from the cloud, and where the shift writes its log
     "night_shift_issue": {},
+    # night_sort.py: the repos it sorts, how often, and the daily "where you're needed" ping (PC time; 22 = 10 PM)
+    "owner": "connabyss",
+    "night_sort_repos": ["connabyss/bite", "connabyss/trawl", "connabyss/past-forever"],
+    "sort_every_minutes": 30,
+    "auto_merge_outside": False,
+    "outside_comments": True,
+    "ping_hour": 22,
+    # bot-raised issues the night shift sorts (robot / claude / ch); any open over issue_alert_hours goes in the ping
+    "issue_sort_repos": ["connabyss/bite", "connabyss/trawl", "connabyss/past-forever", "connabyss/connabyss",
+                         "connabyss/connabyss.github.io"],
+    "issue_alert_hours": 6,
+    # open PRs listed in every ping: our tools open these as CH, so GitHub never notifies him about them
+    "pr_watch_repos": ["connabyss/connabyss", "connabyss/connabyss.github.io"],
+    # the fast lane: a PR only CH can move (held for him, or on pr_watch_repos) gets one @mention after this long
+    "nudge_after_hours": 1,
+    "ping_issue": {},
+    # night_fix.py: each repo's full test command (a fix is pushed only if it passes) and lint fixer, run in a fresh
+    # clone. A repo with no test command gets no sandbox fixes.
+    "night_fix": {},
+    "night_fix_dir": None,
     # explain_back.py: a stranger's read (local model) of the pages a pull request changes, from the ship gate's
     # text on each repo's gate-shots branch. Repos not in "repos" get only this job (the app must be installed).
     "explain_back_repos": [],
@@ -230,6 +253,27 @@ class GitHub:
 
     def get(self, path):
         return self.call("GET", path)
+
+    def graphql(self, query, variables):
+        """A read-only GraphQL query (review threads aren't in the REST API). A mutation is refused here."""
+        if re.search(r"\bmutation\b", query) or not query.lstrip().startswith("query"):
+            raise PermissionError("Night Clerk only reads through GraphQL")
+        req = urllib.request.Request(API + "/graphql", method="POST",
+                                     data=json.dumps({"query": query, "variables": variables}).encode())
+        req.add_header("Accept", "application/json")
+        req.add_header("User-Agent", "night-clerk")
+        if self.token:
+            req.add_header("Authorization", f"bearer {self.token}")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                got = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                self.rejected = True  # same as call(): the token cache gets a fresh one next pass
+            raise
+        if got.get("errors"):
+            raise ValueError(f"GraphQL said: {got['errors'][0].get('message')}")
+        return got.get("data") or {}
 
     def pages(self, path, limit=10):
         out = []
@@ -1246,7 +1290,7 @@ def cached(tokens, key, make, now=None):
     return tokens[key][1]
 
 
-def run_night_shift(cfg, state, now, log, tokens, make=None):
+def run_night_shift(cfg, state, now, log, tokens, make=None, brain=None):
     """The night shift's two clients: the merge one (night_shift.PERMISSIONS, may PUT a merge and nothing else new)
     and the normal one for the handoff issue, the log and holding replies. Each is cached and replaced after a 401."""
     make = make or install_token
@@ -1255,6 +1299,7 @@ def run_night_shift(cfg, state, now, log, tokens, make=None):
         def fresh():
             gh = make(cfg, repo, night_shift.PERMISSIONS)
             gh.extra_rules = (("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/merge"),
+                              ("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/update-branch"),  # night_fix.py: behind main
                               ("PUT", r"/repos/[^/]+/[^/]+/contents/.+"))  # night_suggest.py: CodeRabbit's suggestions
             return gh
         return cached(tokens, ("night_shift", repo), fresh)
@@ -1262,7 +1307,8 @@ def run_night_shift(cfg, state, now, log, tokens, make=None):
     def issue_token(repo):  # the bot's normal rights; its own cache key, so a 401 here gets a new one next time
         return cached(tokens, ("night_shift_issues", repo), lambda: make(cfg, repo))
 
-    return night_shift.run(cfg, state, now, log, shift_token, issue_token_for=issue_token)
+    ask = brain.local if brain is not None and brain.local_up() else None
+    return night_shift.run(cfg, state, now, log, shift_token, issue_token_for=issue_token, ask=ask)
 
 
 def heartbeat(cfg, opener=None):
@@ -1344,7 +1390,7 @@ def main(argv=None):
         run_repos(cfg, brain, state, now, log, token_for=token_for, quick=quick)
         if not quick:
             wake.run(cfg, state, now, log, wake_token)
-            run_night_shift(cfg, state, now, log, tokens)
+            run_night_shift(cfg, state, now, log, tokens, brain=brain)
         if not cfg["dry_run"]:
             save_state(state_path, state)  # a dry run remembers nothing, so going live posts everything it showed
         if not quick and not cfg["dry_run"]:

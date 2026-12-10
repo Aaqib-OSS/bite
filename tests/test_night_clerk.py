@@ -388,7 +388,7 @@ def test_config_merges_jobs(tmp_path):
                                                     "referee": True, "idea": True, "shelf": False, "teammate": False, "trawl_teammate": False,
                                                     "siege": True, "hunt": False, "wake": False,
                                                     "hire": False, "taste": False, "scout": False, "explain_back": False,
-                                                    "night_shift": False}  # merges nothing until CH turns it on
+                                                    "night_shift": False, "night_sort": False}  # merges nothing until CH turns it on
     assert cfg["dry_run"] is True  # safe until CH turns it on
 
 

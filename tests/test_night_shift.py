@@ -373,7 +373,7 @@ def test_night_clerk_wires_the_normal_token_to_issue_work_and_renews_it_after_a_
         made.append(permissions)
         return Client(permissions)
 
-    def fake_run(cfg, state, now, log, token_for, clock=None, issue_token_for=None):
+    def fake_run(cfg, state, now, log, token_for, clock=None, issue_token_for=None, ask=None):
         seen["merge"], seen["issues"] = token_for("connabyss/bite"), issue_token_for("connabyss/bite")
         seen["issue_for"] = issue_token_for
 

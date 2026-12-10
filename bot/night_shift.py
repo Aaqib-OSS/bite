@@ -33,6 +33,8 @@ import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 
+import night_fix
+import night_sort
 import night_suggest
 
 HERE = Path(__file__).resolve().parent
@@ -209,7 +211,56 @@ def write_log(cfg, gh_for, lines, now, dry_run):
                    {"body": f"**Night shift log** (what ran while Claude was out)\n\n{new}\n\n{LOG_MARK}"})
 
 
-def run(cfg, state, now, log, token_for, clock=time.time, issue_token_for=None):
+def sorted_pass(cfg, st, now, log, token_for, issues, ask, clock=time.time):
+    """The night shift's own sort (night_sort.py), its sandbox fixes (night_fix.py) and the 10 PM ping. Runs with or
+    without a handoff: the sort writes its own merge list. Off: jobs.night_sort false, or the off switch."""
+    if not cfg.get("jobs", {}).get("night_sort") or (HERE / OFF).exists():
+        return []
+    owner = str(cfg.get("owner") or "connabyss").lower()
+
+    def stopped():
+        return (HERE / OFF).exists()
+
+    def fixer(f, verdict):
+        gh = token_for(f["repo"])
+        return night_fix.fix(f, verdict, gh, gh.token, cfg, ask or no_model, log, stopped, st)
+
+    def testable(repo):  # a model test fix: needs the repo's test command AND model_fix on (off by default)
+        got = (cfg.get("night_fix") or {}).get(repo) or {}
+        return bool(got.get("test") and got.get("model_fix"))
+
+    lines = []
+    try:
+        lines += night_fix.watch(token_for_any(token_for), lambda r: token_for(r).token, st, now, log, stopped, cfg) \
+            if st.get("fix_watch") else []
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        log(f"~ night shift: fix watch skipped this pass: {e}")
+    lines += night_sort.run(cfg, st, now, log, token_for, fixer, stopped, NEVER, owner, testable)
+    night_sort.issues(cfg, st, now, log, issues, stopped)  # bot-raised issues, for the ping
+    try:  # the fast lane: a PR only CH can move, waiting over an hour, gets one @mention now
+        night_sort.nudge(cfg, st, now, log, issues, owner, stopped)
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        log(f"~ night shift: the fast-lane nudge skipped this pass: {e}")
+    try:
+        night_sort.ping(cfg, st, max(now, clock()), log, issues, owner, stopped)
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        log(f"~ night shift: tonight's ping didn't go out this pass, will retry: {e}")
+    return lines
+
+
+def no_model(*_):
+    raise OSError("no local model hooked up")
+
+
+def token_for_any(token_for):
+    """A client that reads any repo's pull requests with that repo's own token."""
+    class Any:
+        def get(self, path):
+            return token_for("/".join(path.split("/")[2:4]).lower()).get(path)
+    return Any()
+
+
+def run(cfg, state, now, log, token_for, clock=time.time, issue_token_for=None, ask=None):
     """One pass. token_for(repo) gives the merge client (PERMISSIONS) for that repo; issue_token_for(repo) the normal
     one, used for the handoff, the log and holding replies. The off switch and the
     handoff's end are checked again, with a fresh clock, right before every write: stopping it stops new writes."""
@@ -220,22 +271,23 @@ def run(cfg, state, now, log, token_for, clock=time.time, issue_token_for=None):
     st = state.setdefault("night_shift", {})
     for key, empty in (("merged", []), ("said", {}), ("pending", [])):
         st.setdefault(key, empty)
+    own = sorted_pass(cfg, st, now, log, token_for, issues, ask, clock)
     try:
         handoff = read_handoff(cfg, issues)
     except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
         log(f"~ night shift: couldn't read the handoff: {e}")
-        return []
+        return flush(cfg, issues, st, own, now, dry_run, log) if own else []
     if not handoff or max(now, clock()) > handoff["until"]:
-        # no handoff, or it ran out: Claude does the merging again. Log lines a failed update left behind still go out.
+        # no handoff, or it ran out: Claude's list is done. Log lines a failed update left behind still go out.
         # Suggestion commits still waiting on CI are handed back to Claude in the log, not touched.
-        flush(cfg, issues, st, night_suggest.leftovers(st), now, dry_run, log)
-        return []
+        flush(cfg, issues, st, own + night_suggest.leftovers(st), now, dry_run, log)
+        return own
     allowed = {(i["repo"], i["pr"]): i["sha"] for i in handoff["merge"]}
 
     def stopped():
         return (HERE / OFF).exists() or max(now, clock()) > handoff["until"]
 
-    lines = []
+    lines = own
     for item in handoff["merge"]:
         key = f"{item['repo']}#{item['pr']}@{item['sha']}"
         if key in st["merged"]:

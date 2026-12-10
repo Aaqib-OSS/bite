@@ -42,7 +42,7 @@ Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issu
    https://github.com/settings/apps/new?name=night-clerk-bite&description=Keeps%20the%20ledger%20after%20hours.%20A%20bot%20on%20CH%27s%20PC.&url=https://github.com/connabyss/bite/blob/main/bot/NIGHT_CLERK.md&public=false&webhook_active=false&issues=write&pull_requests=write&contents=read&metadata=read
 2. On the app's page: note the **App ID**, then **Generate a private key**. A .pem file downloads.
 3. **Install App**, pick **Only select repositories**, choose `connabyss/bite`, `connabyss/trawl` and `connabyss/past-forever`.
-4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, `hiring.py`, `ch_sim.py`, `scout.py`, `explain_back.py`, `night_shift.py`, `night_suggest.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
+4. Put `night_clerk.py`, `starter_shelf.py`, `pf_teammate.py`, `trawl_teammate.py`, `siege_house.py`, `hunt_status.py`, `wake.py`, `hiring.py`, `ch_sim.py`, `scout.py`, `explain_back.py`, `night_shift.py`, `night_suggest.py`, `night_sort.py`, `night_fix.py`, the .pem (renamed `night-clerk.private-key.pem`) and `night_clerk.json` (copy of
    `night_clerk.example.json` with the App ID) in one folder, e.g. `Desktop\night-clerk`.
 5. Start LM Studio's server with the model (StartQwen.bat does it), then `python night_clerk.py`.
 6. After the first digest opens **The Night Ledger** issue, pin it once on GitHub.
@@ -276,3 +276,60 @@ comment) and holding replies use the bot's normal token.
   bot but leaves that grant on the key: when you stop using the night shift, set Contents back to read in the
   app's settings too.
 
+## The night shift sorts by itself (job `night_sort`)
+
+The handoff needs Claude to write a merge list. With `"night_sort": true` (and `"night_shift": true`), the night
+shift writes its own, every `sort_every_minutes` (30), for every open pull request on `night_sort_repos`
+([night_sort.py](night_sort.py), plain code, no model):
+
+| Bucket | When | What it does |
+| --- | --- | --- |
+| merge | green, clean, CodeRabbit reviewed it, no open thread, not behind main | squash-merges it pinned to that commit; one per repo per pass |
+| fix | one of ours: an exact CodeRabbit suggestion, a red lint or test check, or behind main | tries the fix in a sandbox ([night_fix.py](night_fix.py)) |
+| wait | CI running, or no CodeRabbit review yet | nothing |
+| hold | a draft, a hold label, `.github/`, `CLAUDE.md`, `.coderabbit.yaml`, `releases/`, a version bump, a conflict, a red check no machine fixes, an open thread without a suggestion, an outside contributor's pull request, the site | nothing; the ping says why |
+
+**Sandbox fixes, the tests judge.** A fresh shallow clone of the branch in a temp folder, the head checked against
+the commit it sorted, the fix, then the repo's full test command from `night_fix` in night_clerk.json. Only a pass
+is committed (as the bot) and pushed as a plain fast-forward. A failing suite pushes nothing, and that commit isn't
+tried again. Then CI judges too: a pushed fix that turns CI red gets a revert commit. A test fix comes from the local
+model as small find-and-replace edits to the pull request's own non-test files (two tries); edits to tests, expected
+outputs or CH's files are refused. Model test fixes are off unless that repo's `night_fix` entry has
+`"model_fix": true`, because model-written code runs on the PC beside the app key before CI sees it. Behind main: GitHub's "update branch", pinned to the head. A repo with no test
+command in `night_fix` gets no sandbox fixes. The token reaches git only as a one-off header, never on disk.
+
+**Outside contributors**: never run, changed or pushed to. Green ones are held for a person to review (or merged
+when `"auto_merge_outside": true`). One that needs its author (red check, conflict, open thread) gets one comment
+saying what's wrong, edited in place, never twice for the same commit (`"outside_comments": false` turns it off).
+
+**The 10 PM ping**: once a day on the first pass at or after `ping_hour` (22, PC time), one new comment on
+`ping_issue` (default: `night_shift_issue`), posted by the bot and starting with `@owner` so it reaches the owner's
+phone: what needs them first, then merged, fixed, tried and turned down, waiting on contributors, held and in
+progress, every item linked. No news at all, no ping.
+
+**Bot-raised issues**: nobody is notified when a bot opens or reopens an issue (findability reports, watchdog, Docs
+Keeper, Siege, the README smoke robot). Each pass also sorts every open bot issue on `issue_sort_repos` (the five
+repos, site included) into robot (a contributor shelf or bot job has it), claude or ch (secrets, permissions, a
+deploy, a decision, the site). Ledgers, live logs and the handoff are skipped. Any open over `issue_alert_hours` (6)
+goes at the top of the ping with its link. A repo the app isn't installed on is read through GitHub's public
+API (the ping says which), and one it can't read at all is named.
+
+**Profile and site PRs**: our tools open PRs on `pr_watch_repos` (connabyss/connabyss and the site) as CH, so
+GitHub never notifies him about them. Every ping lists the ones still open, with links.
+
+**The fast lane**: a PR only CH can move (held for his OK, or open on `pr_watch_repos`) doesn't wait for 10 PM.
+Once it has waited `nudge_after_hours` (1), the bot @mentions him on it, once per PR, never again. Where the app
+can't comment (the site), the mention goes on the ping issue with the link.
+
+```json
+"jobs": {"night_shift": true, "night_sort": true},
+"night_sort_repos": ["connabyss/bite", "connabyss/trawl", "connabyss/past-forever"],
+"ping_hour": 22,
+"night_fix": {"connabyss/bite": {"test": "python -m pytest -q -n auto", "lint": ["ruff check --fix ."]},
+              "connabyss/trawl": {"test": "python -m pytest -q", "lint": ["ruff check --fix ."]},
+              "connabyss/past-forever": {"test": "node tests/run.js"}}
+```
+
+Needs the same app permissions as the night shift (Contents: write, Pull requests: write, Checks: read), plus git
+and each repo's test tools on the PC. A fix holds up the bot's other jobs while its suite runs (one fix per repo
+per sort). Off: `NIGHT_SHIFT_OFF`, or `"night_sort": false`.
