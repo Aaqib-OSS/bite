@@ -1,12 +1,15 @@
-"""Explain it back: a stranger's first read of every page a pull request changes, by the local model on CH's PC.
+"""Explain it back: a stranger's first read of the pages a pull request changes, by the local model on CH's PC.
 
-The ship gate (.github/workflows/ship-gate.yml in each repo) opens the changed pages in a real browser and leaves
-their text on the repo's gate-shots branch (pr-N/text.json). This job reads that text the way a stranger would, with
-no idea what the pull request meant: what is this page, what should I do here, which words would lose a normal
-person? Then, separately, it compares that blind read with what the pull request says it wanted. If the two don't
-match, the page isn't clear yet. The answer goes in Night Clerk's one comment on the pull request.
+The ship gate (.github/workflows/ship-gate.yml in each repo) opens the repo's pages in a real browser and leaves
+their text on the repo's gate-shots branch (pr-N/text.json). This job keeps only the pages whose file the pull
+request really changed (the gate's .github/ship-gate.json says which file each page is), and reads each one the way
+a stranger would, with no idea what the pull request meant, paying most attention to the part the pull request added.
+Then, separately, it compares the stranger's read of those new parts with what the pull request says it wanted.
+A pull request that changes no page gets no section at all.
 
-Words the model calls jargon are kept only if they really are on the page (a 20B model makes things up).
+The answer is short (CH 12-10: "so long lol"): one line on top, the detail folded in a <details>, at most three
+confusing points in the model's own words (a line copied off the page isn't an explanation, so it's dropped), and
+only jargon that really is on the page (a 20B model makes things up).
 Free: LM Studio only, no key. Off switch: a file named EXPLAIN_BACK_OFF next to this one, or jobs.explain_back false.
 Which repos: explain_back_repos in night_clerk.json (the app must be installed there).
 
@@ -14,6 +17,7 @@ Which repos: explain_back_repos in night_clerk.json (the app must be installed t
 """
 
 import json
+import posixpath
 import re
 import sys
 import urllib.error
@@ -24,29 +28,37 @@ HERE = Path(__file__).resolve().parent
 OFF = "EXPLAIN_BACK_OFF"
 MARK = "<!-- night-clerk:explain-back -->"
 RAW = "https://raw.githubusercontent.com/{repo}/gate-shots/pr-{n}/text.json"
+GATE_CFG = "https://raw.githubusercontent.com/{repo}/{sha}/.github/ship-gate.json"
 PAGE_CHARS = 9000  # per page: well inside gpt-oss 20B's 16k context, with room to answer
+NEW_CHARS = 2500   # of that, the part the pull request added
+MAX_CONFUSING = 3  # in the whole section, not per page
+MAX_JARGON = 5
 
 READ_SYSTEM = (
     "You are a smart person who does not code, seeing this web page for the very first time. You only see its text "
-    "(and the descriptions of its pictures). Say plainly what you think the page is and what it wants you to do. "
-    "List words or phrases a normal person would not understand (jargon, insider names, unexplained numbers) and "
-    "anything that confused you. Quote words exactly as they appear on the page. Be honest: if it is unclear, say so."
+    "(and the descriptions of its pictures). You are also shown the part of the page that was just added or "
+    "rewritten. In one or two plain sentences, say what you think that new part tells you or asks you to do. List "
+    "words a normal person would not understand (jargon, insider names, unexplained numbers), quoted exactly as they "
+    "appear on the page, new part first. For anything that confused you, write one full sentence in your own words "
+    "saying what confused you and why; never just copy a line from the page. Only the three things that would "
+    "confuse a stranger most. Be honest: if it is unclear, say so."
 )
 READ_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["what_it_is", "what_to_do", "jargon", "confusing", "clear"],
+    "required": ["new_part", "jargon", "confusing", "clear"],
     "properties": {
-        "what_it_is": {"type": "string"},
-        "what_to_do": {"type": "string"},
+        "new_part": {"type": "string"},
         "jargon": {"type": "array", "items": {"type": "string"}},
         "confusing": {"type": "array", "items": {"type": "string"}},
         "clear": {"type": "boolean"},
     },
 }
 MATCH_SYSTEM = (
-    "A stranger read some web pages without knowing what their author meant. Compare the stranger's read with what "
-    "the author says the change is for. Answer yes if the stranger got the point, partly if they missed something "
-    "important, no if they got it wrong. Name in one sentence what a stranger still won't get."
+    "An author changed some web pages. A stranger read only the parts that changed, without knowing what the author "
+    "meant. Compare the stranger's read of those changed parts with what the author says the change is for. Judge "
+    "only the changed parts: the rest of the page is not part of this change. Answer yes if the stranger got the "
+    "point, partly if they missed something important, no if they got it wrong. Name in one short sentence what a "
+    "stranger still won't get."
 )
 MATCH_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["match", "missing"],
@@ -63,64 +75,133 @@ def fetch(repo, n, opener=urllib.request.urlopen):
         return None
 
 
-def page_prompt(name, text):
-    """What a stranger sees of one page, phone first (that's where most strangers are)."""
+def page_files(repo, sha, opener=urllib.request.urlopen):
+    """{page name: its file} from the gate's .github/ship-gate.json at this commit, or None if it can't be read."""
+    try:
+        with opener(GATE_CFG.format(repo=repo, sha=sha), timeout=30) as r:
+            cfg = json.loads(r.read().decode("utf-8"))
+        # the gate renders html first when a page names both (.github/ship-gate/gate.py)
+        return {p["name"]: posixpath.normpath(p.get("html") or p.get("markdown")).lstrip("/")
+                for p in cfg.get("pages", []) if p.get("name") and (p.get("html") or p.get("markdown"))}
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def added_text(patch):
+    """The lines a diff adds, as plain words (markup stripped). '' when GitHub left the patch out (too big)."""
+    out = []
+    for line in str(patch or "").splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            t = re.sub(r"<[^>]*>", " ", line[1:])
+            t = re.sub(r"[#*_`>|\[\]]+|\]\([^)]*\)", " ", t)
+            t = " ".join(t.split())
+            if t:
+                out.append(t)
+    return "\n".join(out)[:NEW_CHARS]
+
+
+def changed_pages(clerk, repo, n, sha, opener=urllib.request.urlopen):
+    """{page name: what the pull request added to it} for the pages it changed, or None when that can't be told."""
+    files = page_files(repo, sha, opener)
+    if files is None:
+        return None
+    patches = {f["filename"]: f.get("patch", "") for f in clerk.gh.pages(f"/repos/{repo}/pulls/{n}/files")}
+    return {name: added_text(patches[path]) for name, path in files.items() if path in patches}
+
+
+def page_prompt(name, text, new=""):
+    """What a stranger sees of one page, phone first (that's where most strangers are), new part up top."""
     t = text.get("phone") or text.get("desktop") or {}
     pics = "; ".join(i.get("alt", "") for i in t.get("images", []) if i.get("alt")) or "(none described)"
-    rest = t.get("all_text", "")
+    new = new or "(too big to show here: read the whole page)"
     body = (f"Page title: {t.get('title', '')}\nHeadings: {' | '.join(t.get('headings', []))}\n"
-            f"Pictures: {pics}\n\nWhat fits on the first phone screen:\n{t.get('first_screen_text', '')}\n\n"
-            f"The whole page:\n{rest}")
+            f"Pictures: {pics}\n\nThe part that was just added or rewritten:\n{new}\n\n"
+            f"The whole page, for context:\n{t.get('all_text', '')}")
     return f"Page '{name}'.\n{body}"[:PAGE_CHARS]
+
+
+def page_hay(text):
+    return " ".join(str(v.get("all_text", "")) + " " + str(v.get("first_screen_text", "")) + " " + str(v.get("title", ""))
+                    for v in text.values() if isinstance(v, dict)).lower()
 
 
 def real_words(words, text):
     """Only the words that really are on the page: a model that invents jargon gets no say."""
-    hay = " ".join(str(v.get("all_text", "")) + " " + str(v.get("first_screen_text", "")) + " " + str(v.get("title", ""))
-                   for v in text.values()).lower()
+    hay = page_hay(text)
     seen, out = set(), []
     for w in words or []:
         w = " ".join(str(w).split()).strip(" \"'`")
         if 1 < len(w) <= 60 and w.lower() in hay and w.lower() not in seen:
             seen.add(w.lower())
             out.append(w)
-    return out[:8]
+    return out[:MAX_JARGON]
+
+
+def explained(points, text):
+    """Confusing points the model put in its own words: a short scrap or a line copied off the page says nothing."""
+    hay = " ".join(page_hay(text).split())
+    out = []
+    for c in points or []:
+        c = " ".join(str(c).split()).strip(" \"'`")
+        bare = c.lower().rstrip(".…").strip()
+        if len(c.split()) < 6 or bare in hay or c.endswith(("...", "…")) \
+                or re.search(r"[a-z]+_[a-z]+_[a-z]+|'\s*:\s*\[", c):  # the model's own field names leaking out
+            continue
+        out.append(c)
+    return out
 
 
 def body(sha, reads, match, clean):
-    lines = [MARK, f"**Explain it back** (a stranger's first read, by the local AI on the maintainer's PC; it can be "
-             f"wrong) · `{sha[:7]}`", ""]
+    names = list(reads)
+    unclear = [n for n in names if not reads[n]["clear"]]
+    pages = ", ".join(f"**{clean(n, 60)}**" for n in names)
+    head = f"{pages} reads clear" if not unclear else \
+        f"{', '.join(f'**{clean(n, 60)}**' for n in unclear)} {'aren' if len(unclear) > 1 else 'isn'}'t clear yet"
+    if match:
+        if match["match"] == "yes":
+            head += ", and the changed part says what this pull request says it's for."
+        else:
+            missing = clean(match["missing"], 200)
+            head += ("; the changed part only partly gets" if match["match"] == "partly" else
+                     "; the changed part doesn't get") + " across what this pull request is for." + \
+                (f" A stranger would miss: {missing.rstrip('.')}." if missing else "")
+    else:
+        head += "."
+    lines = [MARK, f"**Explain it back** · `{sha[:7]}`: {head}", "",
+             "<details><summary>What a stranger got from the changed page"
+             f"{'s' if len(names) > 1 else ''} (local AI on the maintainer's PC; it can be wrong)</summary>", ""]
+    left, words = MAX_CONFUSING, MAX_JARGON  # both limits are for the whole section, not per page
     for name, r in reads.items():
         lines.append(f"**{clean(name, 60)}**: {'clear' if r['clear'] else 'not clear yet'}")
-        lines.append(f"- What it thinks this is: {clean(r['what_it_is'], 300)}")
-        lines.append(f"- What it thinks you should do: {clean(r['what_to_do'], 300)}")
-        if r["jargon"]:
-            lines.append("- Words that would lose a normal person: " + ", ".join(f"`{clean(w, 60)}`" for w in r["jargon"]))
-        for c in r["confusing"][:3]:
+        lines.append(f"- The new part, as a stranger reads it: {clean(r['new_part'], 240)}")
+        if r["jargon"][:words]:
+            lines.append("- Words that would lose a normal person: "
+                         + ", ".join(f"`{clean(w, 40)}`" for w in r["jargon"][:words]))
+        words -= min(words, len(r["jargon"]))
+        for c in r["confusing"][:left]:
             lines.append(f"- Confusing: {clean(c, 200)}")
+        left -= min(left, len(r["confusing"]))
         lines.append("")
-    if match:
-        verdict = {"yes": "matches", "partly": "partly matches", "no": "does not match"}[match["match"]]
-        lines.append(f"Compared with what this pull request says it's for: **{verdict}**."
-                     + (f" Still missing: {clean(match['missing'], 300)}" if match["match"] != "yes" else ""))
-    return "\n".join(lines).rstrip()
+    lines.append("</details>")
+    return "\n".join(lines)
 
 
-def explain(brain, text, title, intro):
+def explain(brain, text, title, intro, changed=None):
+    """changed: {page: what the pull request added}; pages not in it are skipped. None reads every page."""
     reads = {}
     for name, t in text["pages"].items():
+        if changed is not None and name not in changed:
+            continue  # this pull request didn't touch it: a read of it says nothing about this change
         if t.get("error") or not (t.get("phone") or t.get("desktop")):
             continue  # the gate couldn't look at this page, so a read of nothing would be made up (tried next pass)
-        a = brain.local(READ_SYSTEM, page_prompt(name, t), READ_SCHEMA)
-        if not a or not str(a.get("what_it_is", "")).strip():
+        a = brain.local(READ_SYSTEM, page_prompt(name, t, (changed or {}).get(name, "")), READ_SCHEMA)
+        if not a or not str(a.get("new_part", "")).strip():
             continue
-        reads[name] = {"what_it_is": a["what_it_is"], "what_to_do": a.get("what_to_do", ""),
-                       "jargon": real_words(a.get("jargon"), t), "confusing": [str(c) for c in a.get("confusing", [])
-                                                                               if str(c).strip()],
-                       "clear": bool(a.get("clear"))}
+        reads[name] = {"new_part": a["new_part"], "jargon": real_words(a.get("jargon"), t),
+                       "confusing": explained(a.get("confusing"), t), "clear": bool(a.get("clear"))}
     match = None
     if reads:
-        summary = "\n".join(f"{n}: it is {r['what_it_is']} / do: {r['what_to_do']}" for n, r in reads.items())
+        summary = "\n".join(f"{n}: the new part {r['new_part']}" for n, r in reads.items())
         a = brain.local(MATCH_SYSTEM, f"The author says:\n{title}\n{intro[:1500]}\n\nThe stranger read:\n{summary}",
                         MATCH_SCHEMA)
         if a and a.get("match") in ("yes", "partly", "no"):
@@ -145,14 +226,30 @@ def run(clerk, repo, opener=urllib.request.urlopen, clean=None):
         text = fetch(repo, n, opener)
         if not text or text.get("head_sha") != sha or not text.get("pages"):
             continue  # the gate hasn't looked at this commit yet (or the pull request changes no page)
+        changed = changed_pages(clerk, repo, n, sha, opener)
+        if changed is None:
+            clerk.log(f"~ explain-back: couldn't tell which pages {key} changes; next pass")
+            continue
+        if not any(p in changed for p in text["pages"]):
+            # it touches no page a stranger reads (an image or the gate's own files): nothing to say, and a read left
+            # from an earlier commit that did change a page comes off the card (a failed edit is tried next pass)
+            try:
+                comments = clerk.gh.pages(f"/repos/{repo}/issues/{n}/comments")
+                if clerk.card_of(comments, MARK)[1].get(MARK):
+                    clerk.post_or_edit(repo, n, "", mark=MARK, comments=comments)
+            except (OSError, ValueError) as e:
+                clerk.log(f"~ explain-back: couldn't clear the old read on {key} ({e}); next pass")
+                continue
+            done[key] = sha
+            continue
         intro = re.sub(r"<!--.*?-->", "", pr.get("body") or "", flags=re.S)
-        reads, match = explain(clerk.brain, text, pr.get("title", ""), intro)
+        reads, match = explain(clerk.brain, text, pr.get("title", ""), intro, changed)
         if not reads:
             clerk.log(f"~ explain-back: no usable answer for {key}; next pass")
             continue
         clerk.post_or_edit(repo, n, body(sha, reads, match, clean), mark=MARK)
-        if len(reads) == len(text["pages"]) and match:  # a page or the comparison that came back empty gets
-            done[key] = sha                               # another try next pass
+        if len(reads) == sum(p in changed for p in text["pages"]) and match:  # a page or the comparison that came
+            done[key] = sha                                                     # back empty gets another try
         clerk.log(f"explain-back: {key} at {sha[:7]}: " + ", ".join(
             f"{p} {'clear' if r['clear'] else 'unclear'}" for p, r in reads.items()))
 

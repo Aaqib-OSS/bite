@@ -216,16 +216,20 @@ GitHub's timer did start counts, so nothing runs twice.
 
 ## Explain it back (job `explain_back`)
 
-The ship gate (`.github/workflows/ship-gate.yml` in each repo) screenshots every page a pull request changes and
-leaves the page text on that repo's `gate-shots` branch. This job has the local model read that text like a
-stranger who doesn't code: what is this page, what does it want me to do, which words would lose me? Then,
-separately, it compares that blind read with what the pull request says it's for. The answer goes in Night Clerk's
-one comment as an "Explain it back" section, refreshed on each new commit.
+The ship gate (`.github/workflows/ship-gate.yml` in each repo) screenshots the repo's pages and leaves their text
+on that repo's `gate-shots` branch. This job keeps only the pages whose file the pull request really changed (the
+gate's `.github/ship-gate.json` says which file each page is) and has the local model read each like a stranger who
+doesn't code, paying most attention to the part the pull request added. Then, separately, it compares the stranger's
+read of those new parts (not the whole page) with what the pull request says it's for. The answer goes in Night
+Clerk's one comment as an "Explain it back" section, refreshed on each new commit: one line on top, the detail
+folded in a `<details>`.
 
+- A pull request that changes no page (code only, or an image) gets no section.
+- At most three confusing points in the whole section, each in the model's own words: a line copied off the page,
+  or a scrap under six words, is dropped. At most five jargon words, and only words really on the page.
 - Repos: `explain_back_repos` in night_clerk.json. A repo there that isn't in `repos` gets only this job. The app
   must be installed on it (Pull requests: write).
 - Only same-repo branches: the gate publishes text only for those.
-- Jargon the model names is kept only if the words are really on the page.
 - Free: LM Studio only. Off switch: a file named `EXPLAIN_BACK_OFF` next to the bot, or `"explain_back": false` in `jobs`.
 
 ## The night shift (job `night_shift`)
