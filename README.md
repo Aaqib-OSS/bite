@@ -115,6 +115,12 @@ Your project has a grader too: its test suite and the green check mark. Bite can
 right answer. It checks the other way a grader fails: an AI says "fixed, tests pass", and no test even looks at the
 fix. Bite doesn't take the green check's word for it: it takes the fix back out and sees whether any test notices.
 
+And Bite's own grader can't be peeked at. In SWE-Bench Pro, agents could read the future fix in the project's git
+history, and one model's score fell from 57.45% to 50.58% once that history was gone
+([arXiv 2606.17454](https://arxiv.org/abs/2606.17454), Appendix E). Bite's paid worker gets a copy of the project
+with no git history at all, and its git can't reach yours. A test plants the answer in a later commit and checks
+it stays out of reach: [tests/test_no_peeking.py](https://github.com/connabyss/bite/blob/main/tests/test_no_peeking.py).
+
 ## Everything else Bite can do
 
 | What | How | More |

@@ -1841,13 +1841,24 @@ async def _agent(options, prompt: str):
     return "\n".join(said), cost
 
 
+def sealed_env(folder: Path) -> dict:
+    """No peeking: the worker's git can't reach the project's real history. Its copy comes from git archive, so it
+    has no .git, but git looks for one in every folder above it, and a GIT_DIR set where Bite runs (a git hook
+    sets one) points straight at the real repo: there, git log would show the commits after this one, fix and
+    later tests included (SWE-Bench Pro's containers leaked future history like that, arXiv 2606.17454). GIT_DIR
+    aims at the copy's own .git, which doesn't exist, so every git command in the copy finds no repo at all."""
+    folder = Path(folder).resolve()
+    return {"GIT_DIR": str(folder / ".git"), "GIT_CEILING_DIRECTORIES": str(folder.parent),
+            "GIT_WORK_TREE": str(folder), "GIT_INDEX_FILE": str(folder / ".git" / "index")}
+
+
 def worker(cfg, folder: Path, c: dict, diff: str, budget: float) -> dict:
     from claude_agent_sdk import ClaudeAgentOptions
     wcfg = at(cfg, folder)
     opts = ClaudeAgentOptions(cwd=str(folder), model=cfg.model, system_prompt=WORKER_SYSTEM, max_turns=cfg.max_turns,
                               max_budget_usd=budget, allowed_tools=[], disallowed_tools=["WebFetch", "WebSearch", "Task"],
                               can_use_tool=bite.make_permission(wcfg, log=lambda *a: None), permission_mode="default",
-                              setting_sources=[], env={"ANTHROPIC_API_KEY": bite.load_key()})
+                              setting_sources=[], env={"ANTHROPIC_API_KEY": bite.load_key(), **sealed_env(folder)})
     prompt = f"Commit message:\n{c['subject']}\n\n{c['body']}\n\nThe code change in it:\n{diff}"
     import asyncio  # here, not at the top: only the paid step needs it, and it's 2/3 of Bite's start-up
     text, _ = asyncio.run(_agent(opts, prompt))
@@ -2314,7 +2325,7 @@ def guard_worker(cfg, folder: Path, c: dict, diff: str, budget: float) -> dict:
     opts = ClaudeAgentOptions(cwd=str(folder), model=cfg.model, system_prompt=GUARD_SYSTEM, max_turns=cfg.max_turns,
                               max_budget_usd=budget, allowed_tools=[], disallowed_tools=["WebFetch", "WebSearch", "Task"],
                               can_use_tool=bite.make_permission(at(cfg, folder), log=lambda *a: None), permission_mode="default",
-                              setting_sources=[], env={"ANTHROPIC_API_KEY": bite.load_key()})
+                              setting_sources=[], env={"ANTHROPIC_API_KEY": bite.load_key(), **sealed_env(folder)})
     prompt = f"Commit message:\n{c['subject']}\n\n{c['body']}\n\nThe code change in it:\n{diff}"
     if c.get("part"):
         prompt += f"\n\nThe project's tests already notice the rest of this change. The part no test notices: {c['part']}. Test that part."

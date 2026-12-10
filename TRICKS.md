@@ -71,5 +71,6 @@ Bite's full test suite, every piece of every commit was noticed, the same 10 of 
 
 A test that calls `pytest.skip()`, a test that swallows its own failure with `try/except`, a test that compares the
 code with itself, a test file pytest never collects, a test that hangs or exits the process when the fix is gone,
-an empty commit, a whitespace-only commit, a fix in a language the tests don't run, and a fix split over two
+an empty commit, a whitespace-only commit, a paid worker reading the real fix from later git history (its copy
+has none, and its git is sealed off from yours: tests/test_no_peeking.py), a fix in a language the tests don't run, and a fix split over two
 commits (code first, test next: "a later test notices").
