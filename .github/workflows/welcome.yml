@@ -32,6 +32,8 @@ env:
   DISCUSS: https://github.com/connabyss/bite/discussions
   GUIDE: https://github.com/connabyss/bite/blob/main/CONTRIBUTING.md
   EASY: https://github.com/connabyss/bite/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22
+  PLAY_URL: ""  # where the playground lives (empty: none)
+  TREE: https://github.com/connabyss/bite/tree/main
   NAME: Bite
   RELEASE_NOTE: "It goes out in the next Bite release, and you'll be thanked by name in its notes."
   PLAYGROUND: ""  # changed files that show up in the playground (a grep -E pattern, empty: none)
@@ -99,28 +101,77 @@ jobs:
           thanks_mark="<!-- welcome:merged -->"
           owner_mark="<!-- welcome:owner-thanked -->"  # never posted: only marks an owner comment in $said
           since=${SINCE:-$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-2d +%Y-%m-%dT%H:%M:%SZ)}  # GNU date, else BSD/macOS
-          # A thank-you that says what they did: the PR's title without its "feat(x):" prefix, where it shows up
-          # (from the changed files), the issues it closes and how many of their PRs were merged here.
+          # A thank-you in CH's voice (dry, one or two specific lines, then "Thanks @them"): what they did (the PR title
+          # without its "feat(x):" prefix or a trailing "(#52)", so the issue isn't named twice), a link to try it where it
+          # shows up, the issues it closes, a milestone line on their 1st, 5th and 10th merge (with the gene it earned in
+          # the profile art), and ONE open starter issue that nobody has claimed, picked to look like their past work.
           thank_you() {
-            local number=$1 author=$2 merged=$3 title=$4 closes=$5 what files where before n suf text
-            what=$(sed -E 's/^[a-z]+(\([^)]*\))?!?: *//' <<<"$title")
+            local number=$1 author=$2 merged=$3 title=$4 closes=$5 what files doc try before n suf open past pick text
+            what=$(sed -E -e 's/^[a-z]+(\([^)]*\))?!?: *//' -e 's/ *\(#[0-9]+\)$//' <<<"$title")
             # "docs(x): the nine numbers" reads as "The nine numbers" (tr, not ${what^}: macOS has bash 3.2)
             what="$(printf '%s' "${what:0:1}" | tr '[:lower:]' '[:upper:]')${what:1}"
-            files=$(gh api --paginate "repos/$REPO/pulls/$number/files?per_page=100" --jq '.[].filename') || return
-            where=""
-            if grep -q '^examples/' <<<"$files"; then where="the examples"; fi
-            if [ -n "$PLAYGROUND" ] && grep -qE "$PLAYGROUND" <<<"$files"; then where="${where:+$where and }the playground"; fi
-            if [ -z "$where" ] && grep -qiE '(^docs/|\.md$)' <<<"$files"; then where="the docs"; fi
+            files=$(gh api --paginate "repos/$REPO/pulls/$number/files?per_page=100" --jq '.[] | select(.status != "removed") | .filename') || return
+            try=""
+            if [ -n "$PLAYGROUND" ] && grep -qE "$PLAYGROUND" <<<"$files"; then try=" [Try it in the playground]($PLAY_URL)."
+            elif grep -q '^examples/' <<<"$files"; then try=" It's in the [examples]($TREE/examples) now."
+            elif grep -qiE '(^docs/|\.md$)' <<<"$files"; then
+              doc=$(grep -iE '(^docs/|\.md$)' <<<"$files" | head -n 1)
+              try=" It's in [${doc##*/}](${TREE%/tree/main}/blob/main/$doc) now."
+            fi
             # merged before this one, so the count is right even before search has seen this merge
             before=$(gh api -X GET search/issues -f q="repo:$REPO author:$author is:pull-request is:merged merged:<$merged" --jq .total_count) || return
             n=$((before + 1))
             case $((n % 100)) in 11|12|13) suf=th ;; *) case $((n % 10)) in 1) suf=st ;; 2) suf=nd ;; 3) suf=rd ;; *) suf=th ;; esac ;; esac
-            text="Merged! Thank you, @$author. **$what** is part of $NAME now${where:+, in $where}."
-            if [ -n "$closes" ]; then text="$text It closes #${closes// /, #}."; fi
-            if [ "$n" -eq 1 ]; then text="$text That's your first merged pull request here."
-            else text="$text That's your $n$suf merged pull request here."; fi
+            case $n in
+              1) text="Merged. $NAME officially has one more contributor who isn't me or a robot." ;;
+              5) text="Merged. That's five here, so you're not really visiting anymore." ;;
+              10) text="Merged. Ten pull requests. I've run out of clever ways to say it, so here's the plain one." ;;
+              *) text="Merged, your $n$suf here." ;;
+            esac
+            text="$text **$what** made it in${closes:+ and closes #${closes// /, #}}.$try"
             if [ -n "$RELEASE_NOTE" ]; then text="$text $RELEASE_NOTE"; fi
-            printf '%s\n\nUp for another one? Here are the [good first issues](%s).\n%s' "$text" "$EASY" "$thanks_mark"
+            if [ "$n" -eq 1 ]; then text="$text Thanks @$author, clean work."; else text="$text Thanks @$author."; fi
+            case $n in 1|5|10) text="$text
+
+          It also earned a permanent gene in the [profile art](https://github.com/connabyss/connabyss/blob/art/DNA.md), credited to you. You can watch it in the [Machine Room](https://connabyss.github.io/room/)." ;; esac
+            # one starter issue: open, unassigned and with no comments yet (a claim is a comment), closest to their past
+            # titles; a failed lookup just falls back to the list
+            open=$(gh api "repos/$REPO/issues?state=open&labels=good%20first%20issue&per_page=100" \
+              --jq '.[] | select(.pull_request == null and (.assignees | length) == 0 and .comments == 0) | [.number, .title, .html_url] | @tsv' 2>/dev/null) || open=""
+            past=$(gh api -X GET search/issues -f q="repo:$REPO author:$author is:pull-request is:merged" --jq '.items[].title' 2>/dev/null) || past=""
+            pick=""
+            if [ -n "$open" ]; then
+              pick=$(OPEN="$open" PAST="$past $title" python3 -c '
+          import os, re
+          stop = set("the and for with from that this into when what your than then them they have only make adds about".split())
+          def words(s):
+              return {w for w in re.findall(r"[a-z]{4,}", re.sub(r"^[a-z]+(\([^)]*\))?!?: *", "", s.lower())) if w not in stop}
+          past = words(os.environ["PAST"])
+          best = None
+          for line in os.environ["OPEN"].splitlines():
+              num, title, url = line.split("\t")
+              score = len(words(title) & past)
+              if best is None or score > best[0]:
+                  best = (score, num, title, url)
+          if best:
+              # the title is shown as plain link text: no nested links, code or @mentions from an editable title
+              safe = best[2].replace("[", "(").replace("]", ")").replace(chr(96), "").replace("@", "@\u200b")
+              print("\t".join([str(best[0]), safe, best[3]]))
+          ' 2>/dev/null) || pick=""
+            fi
+            if [ -n "$pick" ]; then
+              local score ptitle purl
+              IFS=$'\t' read -r score ptitle purl <<<"$pick"
+              if [ "$score" -gt 0 ]; then text="$text
+
+          Want another? [$ptitle]($purl) is close to what you've done here, and nobody has picked it up yet."
+              else text="$text
+
+          Want another? [$ptitle]($purl) is open, and nobody has picked it up yet."; fi
+            else text="$text
+
+          Want another? Here are the [good first issues]($EASY)."; fi
+            printf '%s\n%s' "$text" "$thanks_mark"
           }
           # collect every recent PR first (all pages), so our own comments can't reorder the list mid-read
           recent=$(gh api --paginate "repos/$REPO/pulls?state=all&sort=updated&direction=desc&per_page=100" \

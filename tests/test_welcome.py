@@ -129,7 +129,7 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
              + "20\tola\tUser\tclosed\t2026-11-10T01:00:00Z" + t)
     env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", REPO="connabyss/bite",
                OWNER_LOGIN="connabyss", EASY="E", GUIDE="G", DISCUSS="D", AUTO="auto", ASK="what brought you here?", ASK_MARK="<!-- welcome:asked-door -->", NAME="Bite",
-               RELEASE_NOTE="Next release.", PLAYGROUND="^playground/", SINCE="2026-12-01T12:00:00Z",
+               RELEASE_NOTE="Next release.", PLAYGROUND="^playground/", PLAY_URL="P", TREE="T", SINCE="2026-12-01T12:00:00Z",
                FAKE_PULLS=pulls, FAKE_LOG=str(log))
     subprocess.run(["bash", "-c", PR_SCRIPT], env=env, check=True, capture_output=True, text=True)
     posts = log.read_text(encoding="utf-8").split("===\n")[:-1]
@@ -140,12 +140,17 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
     assert "what brought you here?" in posts[0] and "<!-- welcome:asked-door -->" in posts[0]
     assert "asked-door" not in posts[1]  # never on a thank-you
     assert "issues/6/comments" in posts[1] and "<!-- welcome:merged -->" in posts[1]
-    assert ("Merged! Thank you, @bob. **Armstrong numbers** is part of Bite now, in the examples and the "
-            "playground. It closes #84, #90. That's your 3rd merged pull request here. Next release.") in posts[1]
+    # CH 12-10: dry, specific, then "Thanks @them" (thank-you-comment-voice), with a link to try it, not "part of Bite now"
+    assert ("Merged, your 3rd here. **Armstrong numbers** made it in and closes #84, #90. "
+            "[Try it in the playground](P). Next release. Thanks @bob.") in posts[1]
     assert "issues/16/comments" in posts[2]
-    assert ("Merged! Thank you, @kim. **Typo in the README** is part of Bite now, in the docs. "
-            "That's your first merged pull request here. Next release.") in posts[2]
-    assert "It closes" not in posts[2]
+    assert ("Merged. Bite officially has one more contributor who isn't me or a robot. **Typo in the README** made "
+            "it in. It's in [README.md](T/blob/main/README.md) now. Next release. Thanks @kim, clean work.") in posts[2]
+    assert "closes" not in posts[2]
+    # a first merge is a milestone: it points at the gene it earned in the profile art and the Machine Room
+    assert "connabyss.github.io/room/" in posts[2] and "connabyss.github.io/room/" not in posts[1]
+    # no starter issue could be read, so it falls back to the list
+    assert "[good first issues](E)" in posts[1]
     assert not any("issues/17/comments" in p for p in posts)
     assert not any("issues/18/comments" in p or "issues/19/comments" in p for p in posts)
 
@@ -165,3 +170,56 @@ def test_the_hello_promises_no_reply_it_cannot_keep():
     # the doorbell answers at the next check-in, which can be hours away: "a real reply is on its way" overpromised
     assert 'AUTO: "<sub>This hello is automatic.</sub>"' in FLOW
     assert "on its way" not in FLOW
+
+
+THANKS = FLOW.split("          thank_you() {\n", 1)[1].split("\n          }\n", 1)[0]
+FN = "thank_you() {\n" + textwrap.dedent(THANKS) + "\n}\n"
+
+FAKE_GH_ONE = r'''#!/usr/bin/env bash
+args="$*"
+case "$args" in
+  *"/files"*) echo "src/x.py" ;;
+  *"is:merged merged:<"*) echo "$FAKE_BEFORE" ;;
+  *"labels=good%20first%20issue"*) printf '%s' "$FAKE_OPEN" ;;
+  *"is:pull-request is:merged"*) printf 'fix(recent): skip a revert in the same run\nfeat: guess deno test\n' ;;
+esac
+'''
+
+
+def thank(tmp_path, title, before, open_issues):
+    gh = tmp_path / "gh"
+    gh.write_text(FAKE_GH_ONE, encoding="utf-8")
+    gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+    env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", REPO="connabyss/bite", NAME="Bite",
+               EASY="E", RELEASE_NOTE="", PLAYGROUND="", PLAY_URL="", TREE="T", FAKE_BEFORE=str(before),
+               FAKE_OPEN=open_issues)
+    script = FN + 'thanks_mark="<!-- welcome:merged -->"\nthank_you 7 amy 2026-12-02T01:00:00Z "$1" "52"\n'
+    return subprocess.run(["bash", "-c", script, "x", title], env=env, check=True, capture_output=True,
+                          text=True).stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
+def test_the_thank_you_names_the_issue_once_and_suggests_one_matching_starter(tmp_path):
+    # CH 12-10 (trawl #145): "Add lcm (#52) ... It closes #52" named the issue twice, and the generic list of good
+    # first issues helped nobody. Now: the title loses its "(#52)", and ONE unclaimed starter issue that looks like
+    # their past work is named (here the revert one, not the README one).
+    out = thank(tmp_path, "feat(stdlib): add lcm (#52)", 4,
+                "31\tTidy the README badges\thttps://x/31\n32\tSay which revert was skipped\thttps://x/32\n")
+    assert "**Add lcm** made it in and closes #52." in out and "(#52)" not in out
+    assert out.startswith("Merged. That's five here")  # 5th merge: milestone line and the art link
+    assert "connabyss.github.io/room/" in out
+    assert "[Say which revert was skipped](https://x/32) is close to what you've done here" in out
+    assert "good first issues" not in out and out.rstrip().endswith("<!-- welcome:merged -->")
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
+def test_no_match_still_names_one_open_starter_and_ordinary_merges_skip_the_milestone(tmp_path):
+    out = thank(tmp_path, "fix: a thing", 2, "31\tTidy the README badges\thttps://x/31\n")
+    assert out.startswith("Merged, your 3rd here.") and "room/" not in out
+    assert "[Tidy the README badges](https://x/31) is open, and nobody has picked it up yet." in out
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
+def test_a_starter_title_cannot_add_links_or_mentions(tmp_path):
+    out = thank(tmp_path, "fix: a thing", 2, "31\tRevert [evil](https://x) for @someone\thttps://x/31\n")
+    assert "[Revert (evil)(https://x) for @\u200bsomeone](https://x/31)" in out

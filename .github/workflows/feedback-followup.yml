@@ -1,0 +1,31 @@
+name: feedback-followup
+
+# The pinned "Wanted: honest feedback" issue: an eyes reaction on every new report within the hour, and ONE
+# reminder 7 days after it opens that pings only the people who haven't written yet. Fixed text, no AI, no
+# Claude. Code: .github/feedback_followup.py. Stop it by setting the repository variable FEEDBACK_OFF to true.
+on:
+  schedule:
+    - cron: "41 * * * *"  # hourly
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: feedback-followup
+  cancel-in-progress: false
+
+jobs:
+  followup:
+    if: github.repository_owner == 'connabyss'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # to react and post the one reminder
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FEEDBACK_OFF: ${{ vars.FEEDBACK_OFF }}
+        run: python3 .github/feedback_followup.py
