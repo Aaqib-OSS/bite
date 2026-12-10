@@ -16,6 +16,9 @@ on:
   workflow_run:
     workflows: [codeql]  # runs on every pull request, so a new one rings right away
     types: [requested]
+    # our own pull requests (claude/*, dependabot/*) need no hello and ring no bell, so they don't wake this:
+    # that was about 2 runs on every push to one of them. A fork's pull request still wakes it right away.
+    branches-ignore: ["claude/**", "dependabot/**"]
   schedule:
     - cron: "11,41 * * * *"  # every half hour
   workflow_dispatch:

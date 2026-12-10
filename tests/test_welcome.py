@@ -24,10 +24,20 @@ def test_it_never_runs_code_and_no_longer_needs_pull_request_target():
     # push (to main only) is a merge landing: the sweep runs main's own copy of this file, never a fork's
     assert top_level == {"issues", "push", "schedule", "workflow_dispatch", "workflow_run"}
     # workflow_run: a pull request's codeql run starting wakes the sweep, so the hello lands before any review
-    assert "  workflow_run:\n    workflows: [codeql]" in TRIGGERS and "    types: [requested]\n  schedule:" in TRIGGERS
+    assert "  workflow_run:\n    workflows: [codeql]" in TRIGGERS and "    types: [requested]\n" in TRIGGERS
     assert "  push:\n    branches: [main]" in TRIGGERS
     assert "actions/checkout" not in FLOW and "uses:" not in FLOW
 
+
+def test_our_own_pull_requests_do_not_wake_the_sweep():
+    # CH 12-10: every push to one of our own pull requests started codeql, which woke this sweep for nothing (it
+    # skips the owner and bots). Only those branches are left out: a fork's pull request still wakes it right away.
+    trig = FLOW.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    run = trig.split("  workflow_run:\n", 1)[1].split("\n  schedule:", 1)[0]
+    assert "workflows: [codeql]" in run and "types: [requested]" in run
+    keys = [x.strip() for x in run.splitlines() if x.strip() and not x.strip().startswith("#")]  # live lines only
+    assert 'branches-ignore: ["claude/**", "dependabot/**"]' in keys
+    assert not any(k.startswith("branches:") for k in keys)  # an allow-list would drop forks' pull requests
 
 def test_first_time_search_names_issues_and_pull_requests():
     # GitHub's search refuses a query without is:issue or is:pull-request (HTTP 422)

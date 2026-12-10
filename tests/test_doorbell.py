@@ -208,3 +208,14 @@ if __name__ == "__main__":
         if name.startswith("test_") and "monkeypatch" not in fn.__code__.co_varnames:
             fn()
     print("ok")
+
+
+def test_our_own_pull_requests_do_not_wake_the_doorbell():
+    # CH 12-10: every push to one of our own pull requests started codeql, which rang this for nothing (our own
+    # items never ring). Only those branches are left out: a fork's pull request still rings right away.
+    flow = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "doorbell.yml").read_text(encoding="utf-8")
+    run = flow.split("  workflow_run:\n", 1)[1].split("\n  schedule:", 1)[0]
+    assert "workflows: [codeql]" in run and "types: [requested]" in run
+    keys = [x.strip() for x in run.splitlines() if x.strip() and not x.strip().startswith("#")]  # live lines only
+    assert 'branches-ignore: ["claude/**", "dependabot/**"]' in keys
+    assert not any(k.startswith("branches:") for k in keys)  # an allow-list would drop forks' pull requests
