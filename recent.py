@@ -369,6 +369,12 @@ def drop_hints(t: ast.AST) -> None:
                 and not any((a.asname or a.name).split(".")[0] in used for a in s.names))] or [ast.Pass()]
 
 
+# Source Python refuses to parse. A SyntaxError and a ValueError (source with a null byte) are the usual answers;
+# source that nests too deeply raises MemoryError from the parser ("Parser stack overflowed - Python source too
+# complex to parse") or RecursionError while the tree is built, and those are just as unreadable.
+UNPARSEABLE = (SyntaxError, ValueError, MemoryError, RecursionError)
+
+
 # Code that reads its own docstrings (docopt(__doc__), argparse(description=__doc__)) or type hints at run time:
 # in a file that does, they're code too.
 READS_DOCS = re.compile(rb"__doc__|getdoc\b")
@@ -377,21 +383,21 @@ READS_HINTS = re.compile(rb"__annotations__|get_type_hints|get_annotations|\bsig
 
 def py_tree(src: bytes, reads: bool = True):
     """What the Python file does, as a syntax tree: docstrings, type hints and layout left out (unless the file
-    reads them at run time and reads is True). None when it doesn't parse."""
+    reads them at run time and reads is True). None when it doesn't parse, or is too deeply nested to read."""
     try:
         t = ast.parse(src or b"")
-    except (SyntaxError, ValueError):
+        if not (reads and READS_DOCS.search(src or b"")):
+            for node in ast.walk(t):
+                body = getattr(node, "body", None)
+                if (isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body
+                        and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                        and isinstance(body[0].value.value, str)):
+                    node.body = body[1:] or [ast.Pass()]
+        if not (reads and READS_HINTS.search(src or b"")):
+            drop_hints(t)
+        return ast.dump(t)
+    except UNPARSEABLE:
         return None
-    if not (reads and READS_DOCS.search(src or b"")):
-        for node in ast.walk(t):
-            body = getattr(node, "body", None)
-            if (isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body
-                    and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
-                    and isinstance(body[0].value.value, str)):
-                node.body = body[1:] or [ast.Pass()]
-    if not (reads and READS_HINTS.search(src or b"")):
-        drop_hints(t)
-    return ast.dump(t)
 
 
 def changed_files(root: Path, sha: str) -> tuple[list, dict]:
@@ -815,7 +821,7 @@ def doc_lines(src: bytes) -> set:
     """The lines (counted from 0) that are docstrings in a Python file; empty when it doesn't parse."""
     try:
         tree = ast.parse(src or b"")
-    except (SyntaxError, ValueError):
+    except UNPARSEABLE:
         return set()
     out = set()
     for node in ast.walk(tree):

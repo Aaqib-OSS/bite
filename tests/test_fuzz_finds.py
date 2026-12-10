@@ -12,6 +12,7 @@ KIT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KIT))
 import bite_mcp  # noqa: E402
 import live  # noqa: E402
+import recent  # noqa: E402
 import repo  # noqa: E402
 
 
@@ -100,3 +101,21 @@ def test_the_crash_hunt_ignores_a_bite_config_set_outside(monkeypatch):
         bite_mcp.TOOLS.clear()
         bite_mcp.TOOLS.update(saved)  # the harness stubs the tools out; put the real ones back
         sys.modules.pop("fuzz_parsers", None)
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        b"[" * 200 + b"\n\xdd\xdd\xc1\xdd",  # the fuzz job's crash-0f00827: the parser answered MemoryError
+        b"not " * 5000 + b"1",                   # a tree deep enough that building and dumping it recurses out
+        b"-" * 5000 + b"1",
+        b"x" + b".a" * 20000,
+        b"1" + b"+1" * 20000,
+    ],
+)
+def test_python_source_too_deep_to_read_is_no_tree_not_a_crash(src):
+    """A Python file that nests too deeply is unreadable like one that won't parse: MemoryError from the parser,
+    RecursionError while the tree is built or dumped. Bite must answer, not trace back."""
+    assert recent.py_tree(src) is None
+    assert recent.py_tree(src, reads=False) is None
+    assert recent.doc_lines(src) == set()
