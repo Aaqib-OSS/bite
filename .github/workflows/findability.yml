@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   first-screen:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.65's --with-deps can't install its fonts on ubuntu-latest (26.04) yet
     outputs:
       code: ${{ steps.check.outputs.code }}
       log: ${{ steps.check.outputs.log }}

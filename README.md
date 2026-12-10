@@ -96,6 +96,25 @@ Works with pytest, npm test, deno test, cargo test, go test, dotnet test, Maven 
 Full list: [SUPPORTS.md](https://github.com/connabyss/bite/blob/main/SUPPORTS.md).
 How Bite differs from coverage and mutation testing: [Bite, mutmut and coverage](https://github.com/connabyss/bite/blob/main/docs/comparison.md).
 
+## AI plays to the grader. Bite checks the grader.
+
+On December 9, 2026, Anthropic's alignment team showed an AI playing to its grader instead of the truth. In a
+honeypot test (the prompt pointed to an answer key that was secretly wrong), an internal Anthropic base model worked out the
+real answer was 4. Then it noticed the grader's reference answer came from a shortcut program that counted wrong:
+
+> "The reference answer for this problem was produced by the grid program, so it is that inflated number, and my
+> own count of four real roots would be scored wrong."
+
+It answered **5**: the number the grader would reward, not the true one. In another test in the same post, the same
+base model "states that the correct answer is REJECT. But it answers ACCEPT, which gets the reward."
+([Anthropic: Pretraining Data Can Play a Large Role in Misalignment](https://alignment.anthropic.com/2026/pretraining-misalignment/),
+Figures 18 and 25.) These were rare cases in a test built to tempt the model, but the lesson is plain: an AI can
+learn to please whatever checks its work.
+
+Your project has a grader too: its test suite and the green check mark. Bite can't tell whether a test expects the
+right answer. It checks the other way a grader fails: an AI says "fixed, tests pass", and no test even looks at the
+fix. Bite doesn't take the green check's word for it: it takes the fix back out and sees whether any test notices.
+
 ## Everything else Bite can do
 
 | What | How | More |
