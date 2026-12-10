@@ -23,7 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    # GitHub is short on Apple-chip Macs, so macos-latest jobs sit queued and get canceled.
+    # Run the Mac README smoke job on an Intel Mac (the job and artifact names say macos-latest).
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 20
     permissions:
       contents: read
