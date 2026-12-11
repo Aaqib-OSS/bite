@@ -9,6 +9,10 @@ No AI and no API key. Every check is plain and repeatable:
 - runs: a documented command (`node cli.js examples/graham.txt  # ...262464195387`) must still run, and the numbers
   and phrases in its comment, or the output lines under a `$ command`, must still be what it prints.
 - links: relative links and #anchors must land, and (if turned on) outside links must still load.
+- translations: each docs/i18n/README.<lang>.md names the English README commit it matches
+  (`<!-- en-readme: <sha> -->`). When the English README has changed since, the keeper opens ONE beginner issue for
+  that language listing the sections that changed (a few new ones per run at most), edits it in place, and closes it
+  once the translation names the newest commit. A translation with no such line isn't tracked.
 
 Two steps, so running doc commands never happens with a write token around (see .github/workflows/docs-keeper.yml):
 
@@ -40,6 +44,14 @@ BRANCH = "docs-keeper/fixes"
 PR_MARK = "<!-- docs-keeper-pr {} -->"
 ISSUE_MARK = "<!-- docs-keeper-report {} -->"
 LABEL = "docs-keeper"
+I18N_DIR = "docs/i18n"
+I18N_STAMP = re.compile(r"<!--\s*en-readme:\s*([0-9a-f]{7,40})\s*-->")
+I18N_MARK = "<!-- docs-keeper-i18n {} {} -->"
+I18N_LABEL = "translation"
+I18N_NEW_PER_RUN = 2  # never a flood: at most this many new translation issues per run, the rest wait a week
+LANGS = {"vi": "Vietnamese", "es": "Spanish", "zh-CN": "Chinese (Simplified)", "ja": "Japanese",
+         "pt-BR": "Portuguese (Brazil)", "ko": "Korean", "id": "Indonesian", "tr": "Turkish", "fr": "French",
+         "de": "German", "ru": "Russian", "hi": "Hindi", "ar": "Arabic", "it": "Italian"}
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "bite_proof", "build", "dist"}
 
 LESSON = """**3-line lesson:**
@@ -407,7 +419,65 @@ def check(root: Path, cfg: dict) -> dict:
         check_outside(outside, report)
     uniq = {(f["file"], f["line"], f["col"]): f for f in fixes}
     return {"fixes": sorted(uniq.values(), key=lambda f: (f["file"], f["line"], f["col"])),
-            "report": sorted(report, key=lambda r: (r["file"], r["line"], r["kind"], r["text"]))}
+            "report": sorted(report, key=lambda r: (r["file"], r["line"], r["kind"], r["text"])),
+            "translations": check_translations(root)}
+
+
+# ---------- translations ----------
+
+def sections(text: str) -> dict[str, str]:
+    """A Markdown text as {heading: body}, split at #, ## and ### headings outside code blocks. The part before the
+    first heading is under ""; a heading used twice gets " (2)" added."""
+    out, name, body, fence = {}, "", [], None
+    for line in text.splitlines():
+        m = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if m and fence is None:  # the whole opening fence: ```` is closed only by ```` or longer, nothing after it
+            fence = m.group(1)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+            fence = None
+        h = None if fence else re.match(r"^ {0,3}#{1,3}\s+(.+?)\s*#*\s*$", line)
+        if h:
+            out[name] = "\n".join(body).strip()
+            name, body = h.group(1), []
+            n = 2
+            while name in out:
+                name = f"{h.group(1)} ({n})"
+                n += 1
+        else:
+            body.append(line)
+    out[name] = "\n".join(body).strip()
+    return out
+
+
+def changed_sections(old: str, new: str) -> list[str]:
+    """The English sections that are new or different, then the ones taken out, in the order a reader meets them."""
+    a, b = sections(old), sections(new)
+    out = [(k or "(the top, before the first heading)") for k in b if a.get(k) != b[k]]
+    return out + [f"{k} (taken out)" for k in a if k not in b]
+
+
+def check_translations(root: Path) -> list[dict]:
+    """Each stamped translation whose English README changed since the commit it names."""
+    out, english = [], root / "README.md"
+    folder = root / I18N_DIR
+    if not english.exists() or not folder.is_dir():
+        return out
+    now = english.read_text(encoding="utf-8", errors="replace")
+    for path in sorted(folder.glob("README.*.md")):
+        code = path.name[len("README."):-len(".md")]
+        stamp = I18N_STAMP.search(path.read_text(encoding="utf-8", errors="replace"))
+        if not stamp:
+            continue
+        item = {"code": code, "file": path.relative_to(root).as_posix(), "since": stamp.group(1)}
+        res = subprocess.run(["git", "show", f"{stamp.group(1)}:README.md"], cwd=root, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace")
+        if res.returncode != 0:
+            item["sections"] = ["(can't find that English commit: set the line to the newest README.md commit)"]
+        else:
+            item["sections"] = changed_sections(res.stdout, now)
+        if item["sections"]:
+            out.append(item)
+    return out
 
 
 def apply_fixes(root: Path, fixes: list[dict]) -> list[dict]:
@@ -523,6 +593,10 @@ def publish(result: dict, root: Path, dry: bool = False):
         failed = e
         print(f"::error::couldn't publish the fix PR: {e}")
     publish_issue(repo, sha, owner, report)
+    try:  # translation issues are their own small thing: trouble there never hides the fixes or the report
+        publish_translations(repo, sha, result.get("translations"), root)
+    except RuntimeError as e:
+        print(f"::warning::couldn't keep the translation issues: {e}")
     if failed:
         raise SystemExit(1)
 
@@ -653,6 +727,81 @@ def publish_issue(repo, sha, owner, report):
         pass  # it exists
     gh(f"repos/{repo}/issues", data={"title": "Docs Keeper: doc lines that don't match the code", "body": body,
                                      "labels": [LABEL], "assignees": [owner]})
+
+
+def translation_body(item: dict, repo: str, sha: str) -> str:
+    lang = LANGS.get(item["code"], item["code"])
+    n = len(item["sections"])
+    listed = "\n".join(f"- {s}" for s in item["sections"])
+    tag = hashlib.sha1("|".join(item["sections"]).encode("utf-8")).hexdigest()[:12]
+    return (f"{I18N_MARK.format(item['code'], tag)}\n"
+            f"The English README changed since the {lang} translation was last brought up to date, so "
+            f"[{item['file']}](https://github.com/{repo}/blob/main/{item['file']}) is behind in "
+            f"{n} section{'s' if n != 1 else ''}:\n\n{listed}\n\n"
+            f"**A good first issue if you read {lang}.** How to help:\n\n"
+            f"1. Comment here first so nobody else takes it.\n"
+            f"2. Compare those sections of [README.md](https://github.com/{repo}/blob/main/README.md) with "
+            f"[what it said then](https://github.com/{repo}/compare/{item['since']}...{sha}) and update "
+            f"`{item['file']}` to match. Keep every code block exactly as it is in English.\n"
+            f"3. Change the hidden line at the top of the file to the newest English commit: "
+            f"`<!-- en-readme: {sha} -->`.\n"
+            f"4. Open a pull request. The tests check the code blocks and links.\n\n"
+            f"The Docs Keeper keeps this issue up to date and closes it once the translation names the newest "
+            f"English commit.")
+
+
+def publish_translations(repo: str, sha: str, items: list[dict] | None, root: Path | None = None):
+    """One issue per language that's behind: opened (a few per run at most), edited when the list changes, closed
+    when the language is up to date. A person's close of the same list is kept."""
+    items = items or []
+    found = []
+    for page in range(1, 21):  # every page: a missed old issue would mean a duplicate or a missed close
+        got = gh(f"repos/{repo}/issues?state=all&labels={I18N_LABEL}&per_page=100&page={page}&sort=created&direction=desc")
+        found += got or []
+        if len(got or []) < 100:
+            break
+    bots = keeper_logins()
+    mine = [i for i in found if "pull_request" not in i and "<!-- docs-keeper-i18n " in (i.get("body") or "")
+            and ((i.get("user") or {}).get("login") in bots or (i.get("user") or {}).get("type") == "Bot")]
+
+    def lang_of(i):
+        m = re.search(r"<!-- docs-keeper-i18n (\S+) ", i.get("body") or "")
+        return m.group(1) if m else None
+    behind = {it["code"]: it for it in items}
+    for i in mine:  # up to date now: close what's still open, and drop its list mark so only a person's close
+        if i["state"] == "open" and lang_of(i) not in behind:  # ever keeps the same list from coming back
+            now = gh(f"repos/{repo}/issues/{i['number']}") or {}
+            if now.get("state") != "open":
+                continue  # a person closed it since the list was read: their close and its mark stay
+            gh(f"repos/{repo}/issues/{i['number']}/comments", data={"body": "Up to date now, closing. Thank you!"})
+            body = re.sub(r"<!-- docs-keeper-i18n (\S+) [0-9a-f]+ -->", r"<!-- docs-keeper-i18n \1 closed-by-keeper -->",
+                          i.get("body") or "")
+            gh(f"repos/{repo}/issues/{i['number']}", "-X", "PATCH", data={"state": "closed", "body": body})
+    new = 0
+    for code, it in behind.items():
+        body = translation_body(it, repo, sha)
+        mark = body.split("\n", 1)[0]
+        same = [i for i in mine if lang_of(i) == code]
+        open_one = next((i for i in same if i["state"] == "open"), None)
+        if open_one:
+            if body != (open_one.get("body") or ""):  # a new list, or just a newer compare link and stamp to use
+                gh(f"repos/{repo}/issues/{open_one['number']}", "-X", "PATCH", data={"body": body})
+            continue
+        if same and mark in (same[0].get("body") or ""):
+            continue  # a person closed this same list: don't open it again
+        if new >= I18N_NEW_PER_RUN:
+            print(f"{code}: behind, waits for the next run (at most {I18N_NEW_PER_RUN} new issues a run)")
+            continue
+        try:
+            gh(f"repos/{repo}/labels", data={"name": I18N_LABEL, "color": "bfd4f2",
+                                             "description": "A translated README to bring up to date"})
+        except RuntimeError:
+            pass  # it exists
+        n = len(it["sections"])
+        gh(f"repos/{repo}/issues", data={
+            "title": f"Update the {LANGS.get(code, code)} README: {n} section{'s' if n != 1 else ''} changed",
+            "body": body, "labels": [I18N_LABEL, "good first issue"]})
+        new += 1
 
 
 def main(argv=None):

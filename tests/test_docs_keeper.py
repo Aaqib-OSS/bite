@@ -509,6 +509,141 @@ def test_the_apps_report_stays_its_own_after_falling_back_to_the_workflow_token(
     assert any(d and d.get("state") == "closed" for a, d in fake.calls)  # not left open, not duplicated
 
 
+def test_changed_sections_names_what_moved_and_skips_code_block_headings():
+    old = "# X\nintro\n## Install\n```\n# not a heading\npip install x\n```\n## Use\nrun it\n## Gone\nbye\n"
+    new = "# X\nintro\n## Install\n```\n# not a heading\npip install x==2\n```\n## Use\nrun it\n## New\nhi\n"
+    assert dk.changed_sections(old, new) == ["Install", "New", "Gone (taken out)"]
+    assert dk.changed_sections(old, old) == []
+
+
+def _git(root, *args):
+    dk.subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root, check=True,
+                      capture_output=True)
+
+
+def test_a_translation_behind_the_english_readme_is_listed_with_its_changed_sections():
+    # CH 12-11: our translations were short summaries and nothing said when they fell behind the English README
+    root, _ = make({"README.md": "# X\n## Install\npip install x\n## Use\nrun it\n"}, {})
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "one")
+    first = dk.subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+    (root / "docs/i18n").mkdir(parents=True)
+    (root / "docs/i18n/README.es.md").write_text(f"# X\n<!-- en-readme: {first} -->\n", encoding="utf-8")
+    (root / "docs/i18n/README.id.md").write_text("# X, no stamp: not tracked\n", encoding="utf-8")
+    (root / "docs/i18n/README.ja.md").write_text("# X\n<!-- en-readme: 0123456 -->\n", encoding="utf-8")
+    assert [t["code"] for t in dk.check_translations(root)] == ["ja"]  # es matches; ja names no real commit
+    (root / "README.md").write_text("# X\n## Install\npipx install x\n## Use\nrun it\n", encoding="utf-8")
+    got = {t["code"]: t for t in dk.check_translations(root)}
+    assert got["es"]["sections"] == ["Install"] and got["es"]["since"] == first and "id" not in got
+    assert "can't find that English commit" in got["ja"]["sections"][0]
+
+
+def test_translation_issues_open_a_few_per_run_edit_in_place_close_when_done_and_keep_a_persons_close():
+    items = [{"code": c, "file": f"docs/i18n/README.{c}.md", "since": "a" * 40, "sections": ["Install"]}
+             for c in ("es", "ja", "ko", "vi")]
+    mark = dk.translation_body(items[3], "me/x", "b" * 40).split("\n", 1)[0]
+    bot = {"login": "github-actions[bot]"}
+    fake = FakeGitHub(issues=[
+        {"number": 1, "state": "open", "user": bot, "body": "<!-- docs-keeper-i18n es old -->\nold list"},
+        {"number": 2, "state": "open", "user": bot, "body": "<!-- docs-keeper-i18n pt-BR x -->\nlist"},
+        {"number": 3, "state": "closed", "user": bot, "body": mark + "\nlist"}])
+    old = dk.gh
+    dk.gh = fake
+    try:
+        dk.publish_translations("me/x", "b" * 40, items)
+    finally:
+        dk.gh = old
+    calls = [(a[0], d) for a, d in fake.calls if d]
+    titles = [d["title"] for path, d in calls if path == "repos/me/x/issues"]
+    assert titles == ["Update the Japanese README: 1 section changed", "Update the Korean README: 1 section changed"]
+    assert any(path == "repos/me/x/issues/1" and "Install" in d.get("body", "") for path, d in calls)  # edited
+    assert any(path == "repos/me/x/issues/2" and d.get("state") == "closed" for path, d in calls)  # pt-BR caught up
+    assert not any("Vietnamese" in d.get("title", "") for path, d in calls)  # a person closed this exact list
+
+
+def test_a_translation_issue_the_keeper_closed_itself_comes_back_when_the_same_section_changes_again():
+    # CodeRabbit on bite PR 421: the keeper's own close kept the list mark, so the next time the same section
+    # changed it read its own close as a person's and never reopened the task
+    item = {"code": "es", "file": "docs/i18n/README.es.md", "since": "a" * 40, "sections": ["Install"]}
+    body = dk.translation_body(item, "me/x", "b" * 40)
+    bot = {"login": "github-actions[bot]"}
+    fake = FakeGitHub(issues=[{"number": 5, "state": "open", "user": bot, "body": body}])
+    old = dk.gh
+    dk.gh = fake
+    try:
+        dk.publish_translations("me/x", "c" * 40, [])  # caught up: the keeper closes it
+        closed = next(d for a, d in fake.calls if d and d.get("state") == "closed")
+        fake.issues = [{"number": 5, "state": "closed", "user": bot, "body": closed["body"]}]
+        fake.calls.clear()
+        dk.publish_translations("me/x", "d" * 40, [dict(item, since="c" * 40)])  # Install changed again
+    finally:
+        dk.gh = old
+    assert any(a[0] == "repos/me/x/issues" and d and d.get("title", "").startswith("Update the Spanish README")
+               for a, d in fake.calls)
+
+
+def test_a_long_fence_holding_a_short_one_is_one_code_block():
+    # CodeRabbit on trawl PR 168: a ```` block holding a ``` line and then "# sample" closed early
+    text = "## Use\n````\n```\n# sample\n```\n````\nafter\n"
+    assert list(dk.sections(text)) == ["", "Use"]
+
+
+def test_an_open_translation_issue_gets_the_newest_compare_link_and_stamp_even_when_the_list_is_the_same():
+    item = {"code": "es", "file": "docs/i18n/README.es.md", "since": "a" * 40, "sections": ["Install"]}
+    bot = {"login": "github-actions[bot]"}
+    fake = FakeGitHub(issues=[{"number": 5, "state": "open", "user": bot,
+                               "body": dk.translation_body(item, "me/x", "b" * 40)}])
+    old = dk.gh
+    dk.gh = fake
+    try:
+        dk.publish_translations("me/x", "c" * 40, [item])
+    finally:
+        dk.gh = old
+    edits = [d for a, d in fake.calls if a[0] == "repos/me/x/issues/5" and d and "body" in d]
+    assert edits and "c" * 40 in edits[0]["body"] and "b" * 40 not in edits[0]["body"]
+    assert not any(a[0] == "repos/me/x/issues" and d for a, d in fake.calls)  # no second issue
+
+
+def test_translation_issues_are_read_past_the_first_hundred():
+    seen = []
+
+    def gh(*args, data=None):
+        seen.append(args[0])
+        if "labels=translation" in args[0]:
+            return [{"number": n, "state": "closed", "user": {}, "body": ""} for n in range(100)] \
+                if "page=1&" in args[0] else []
+        return {}
+    old = dk.gh
+    dk.gh = gh
+    try:
+        dk.publish_translations("me/x", "c" * 40, [])
+    finally:
+        dk.gh = old
+    assert any("page=2&" in s for s in seen)
+
+
+def test_a_translation_issue_a_person_closed_after_the_list_was_read_keeps_its_mark():
+    mark = "<!-- docs-keeper-i18n vi abc123 -->"
+    calls = []
+
+    def gh(*args, data=None):
+        calls.append((args, data))
+        if "labels=translation" in args[0]:
+            return [{"number": 5, "state": "open", "user": {"type": "Bot"}, "body": mark + "\nlist"}]
+        if args[0] == "repos/me/x/issues/5" and len(args) == 1:
+            return {"number": 5, "state": "closed"}  # closed by a person a moment ago
+        return {}
+    old = dk.gh
+    dk.gh = gh
+    try:
+        dk.publish_translations("me/x", "c" * 40, [])
+    finally:
+        dk.gh = old
+    assert not any(d for a, d in calls if a[0] == "repos/me/x/issues/5" and d)  # no close, no mark swap
+    assert not any(a[0].endswith("/comments") for a, d in calls)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
