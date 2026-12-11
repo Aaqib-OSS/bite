@@ -3,7 +3,8 @@ name: Copy Desk
 # The house copy editor (.github/copy_desk.py): on every new or edited issue, pull request, review and comment by
 # CH or one of his bots, it fixes doubled "Generated with/by Claude Code" sign-offs, UK spellings and stray "#N"
 # in place, and keeps one note listing what it can't fix (missing 3-line lesson, dead links, robot leftovers,
-# Claude-coded tics). Outside contributors' words are never touched. Plain code, no AI, no key.
+# Claude-coded tics, a contributor credited without a link, a bot naming the wrong author, a closed or taken
+# issue offered as a starter). Outside contributors' words are never touched. Plain code, no AI, no key.
 #
 # CH's other repos call this same file (`uses: connabyss/bite/.github/workflows/copy-desk.yml@main`), so a fix
 # here reaches all of them. Its edits use GITHUB_TOKEN, which never starts another workflow, so no bot loops.
@@ -31,7 +32,7 @@ jobs:
   desk:
     if: >-
       github.repository_owner == 'connabyss' && vars.COPY_DESK_OFF != 'true' &&
-      contains(fromJSON('["connabyss", "night-clerk-bite[bot]", "connabyss-bots[bot]", "claude[bot]"]'),
+      contains(fromJSON('["connabyss", "night-clerk-bite[bot]", "connabyss-bots[bot]", "claude[bot]", "github-actions[bot]"]'),
                github.event.comment.user.login || github.event.review.user.login ||
                github.event.pull_request.user.login || github.event.issue.user.login)
     runs-on: ubuntu-latest

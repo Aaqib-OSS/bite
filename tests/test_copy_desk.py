@@ -369,6 +369,186 @@ def test_outside_contributors_are_never_touched(tmp_path, monkeypatch):
     assert cd.run_event() == 0
 
 
+# ---- people and issues (12-11: five slips CH caught himself in front of a first-time contributor)
+
+MOHAMED = {"mohamednabel91": "Mohamed Nabil"}
+
+
+def issues(**known):
+    """issue(repo, n) for tests: known = {"trawl_151": {...}}; anything else doesn't exist."""
+    def issue(repo, n):
+        return known.get(f"{repo.split('/')[1].replace('-', '_').replace('.', '_')}_{n}", False)
+    return issue
+
+
+OPEN = {"state": "open", "assignees": [], "user": "connabyss"}
+
+
+def test_bot_telling_ch_a_contributors_pr_was_opened_as_him_is_flagged():
+    # connabyss PR 88, 12-11 03:19Z: night-clerk-bite's nudge on mohamednabel91's PR, as first posted
+    # (bot/night_sort.py's old default reason)
+    text = "@connabyss this one needs you: opened as you, so GitHub never told you. <!-- night-shift:nudge -->"
+    facts = cd.Facts("mohamednabel91", MOHAMED)
+    flags = cd.people_flags(text, facts, "night-clerk-bite[bot]")
+    assert flags == ["says \"opened as you\" to CH, but mohamednabel91 opened this one"]
+    # the same words on CH's own PR are true, and so is the corrected comment
+    assert cd.people_flags(text, cd.Facts("connabyss", {}), "night-clerk-bite[bot]") == []
+    fixed = ("@connabyss [mohamednabel91](https://github.com/mohamednabel91)'s PR (an outside contributor) "
+             "changes .github/scripts/room/room.py, a file only you can OK.")
+    assert cd.people_flags(fixed, facts, "night-clerk-bite[bot]") == []
+
+
+def test_naming_the_wrong_person_as_the_author_is_flagged():
+    facts = cd.Facts("mohamednabel91", MOHAMED)
+    assert cd.people_flags("Heads up: CH's PR changes the room.", facts, "connabyss") == \
+        ["says it's CH's, but mohamednabel91 opened this one"]
+    assert cd.people_flags("Mohamed's PR changes the room, thanks @mohamednabel91.", facts, "connabyss") == []
+    # "X's PR 12" points at another PR, not a claim about this one
+    assert cd.people_flags("Like CH's PR 12 did, thanks @mohamednabel91.", facts, "connabyss") == []
+
+
+def test_a_bare_login_becomes_a_profile_link_not_a_ping():
+    # the corrected PR 88 nudge as it stands live: the contributor's login, bare
+    text = "@connabyss mohamednabel91's PR (an outside contributor) changes .github/scripts/room/room.py."
+    out, n = cd.fix_logins(text, cd.Facts("", MOHAMED))
+    assert n == 1
+    assert out == ("@connabyss [mohamednabel91](https://github.com/mohamednabel91)'s PR (an outside contributor) "
+                   "changes .github/scripts/room/room.py.")
+    assert cd.fix_logins(out, cd.Facts("", MOHAMED)) == (out, 0)  # never links it twice
+    # an @mention, a URL, code and short or word-like logins are left alone
+    for t in ("thanks @mohamednabel91", "https://github.com/mohamednabel91", "`mohamednabel91`"):
+        assert cd.fix_logins(t, cd.Facts("", MOHAMED)) == (t, 0)
+    assert cd.fix_logins("a bite of it", cd.Facts("", {"bite": ""})) == ("a bite of it", 0)
+
+
+def test_credit_by_first_name_with_no_link_or_mention_is_flagged():
+    # trawl PR 157 as first posted (reconstructed from the coordinator's report: name and issue, no link, no @)
+    text = ("From Mohamed's first-time feedback in issue 151: every point he raised, fixed in one PR. Thanks for "
+            "the fresh eyes, Mohamed. Want to give it a look?")
+    facts = cd.Facts("connabyss", MOHAMED, issues(trawl_151=OPEN))
+    assert cd.people_flags(text, facts, "connabyss") == [
+        "names Mohamed without a link or @mention (their login is mohamednabel91): link "
+        "https://github.com/mohamednabel91 or write @mohamednabel91 so they see the credit"]
+    # the issue words get their link
+    out, n = cd.fix_refs(text, facts, "connabyss/trawl")
+    assert n == 1 and "[issue 151](https://github.com/connabyss/trawl/issues/151):" in out
+    # the live, fixed body passes
+    live = "From @mohamednabel91's first-time feedback in #151: thanks for the fresh eyes, Mohamed."
+    assert cd.people_flags(live, facts, "connabyss") == []
+    # on Mohamed's own PR (or one he's commented on) GitHub already tells him, so a plain "thanks, Mohamed" is fine
+    assert cd.people_flags("Thanks, Mohamed.", cd.Facts("mohamednabel91", MOHAMED, here={"mohamednabel91"}),
+                           "connabyss") == []
+
+
+def test_issue_words_link_only_real_issues_in_the_right_repo():
+    facts = cd.Facts("", {}, issues(trawl_5=OPEN, bite_398=OPEN, connabyss_88=OPEN))
+    out, n = cd.fix_refs("Took issue 5. See bite PR 398 and connabyss PR 88.", facts, "connabyss/trawl")
+    assert n == 3
+    assert out == ("Took [issue 5](https://github.com/connabyss/trawl/issues/5). See "
+                   "[bite PR 398](https://github.com/connabyss/bite/issues/398) and "
+                   "[connabyss PR 88](https://github.com/connabyss/connabyss/issues/88).")
+    assert cd.fix_refs(out, facts, "connabyss/trawl") == (out, 0)
+    # no such issue, someone else's project, code, and a version-ish number stay as written
+    for t in ("issue 9", "RetroArch PR 5", "upstream Pillow PR 5", "`issue 5`", "issue 5.1"):
+        assert cd.fix_refs(t, facts, "connabyss/trawl") == (t, 0)
+
+
+def test_clean_runs_the_people_fixes_too():
+    facts = cd.Facts("", MOHAMED, issues(trawl_151=OPEN))
+    out, fixed = cd.clean("mohamednabel91 wrote issue 151.", repo="connabyss/trawl", facts=facts)
+    assert fixed == {"ref": 1, "login": 1}
+    assert out.startswith("[mohamednabel91](https://github.com/mohamednabel91) wrote [issue 151](")
+
+
+# the two welcome posts as they stand live on 12-11 (trawl Discussion 89, past-forever Discussion 95)
+TRAWL_89 = ("Want to pitch in? Easy ways in:\n\n- Read [CONTRIBUTING.md](https://github.com/connabyss/trawl/blob/"
+            "main/CONTRIBUTING.md).\n- Grab a [good first issue](https://github.com/connabyss/trawl/issues?q=is%3A"
+            "issue). A new example program makes a great first PR, like Armstrong numbers (#84) or happy numbers "
+            "(#82).\n- Got a number pattern you want to hunt? Post it in Ideas.\n\nThanks for stopping by!")
+PF_95 = ("- Grab a [good first issue](https://github.com/connabyss/past-forever/issues?q=x). The nine numbers that "
+         "are their own cube (#91) is a nice first example, and #49 needs 30 new Today's loops.")
+CLOSED = {"state": "closed", "assignees": [], "user": "connabyss"}
+
+
+def test_welcome_posts_offering_closed_issues_are_flagged():
+    facts = cd.Facts("", {}, issues(trawl_84=CLOSED, trawl_82=CLOSED))
+    assert cd.starter_flags(TRAWL_89, facts, "connabyss/trawl") == [
+        "offers issue 84 as a starter, but it's closed", "offers issue 82 as a starter, but it's closed"]
+    facts = cd.Facts("", {}, issues(past_forever_91=CLOSED, past_forever_49=CLOSED))
+    assert cd.starter_flags(PF_95, facts, "connabyss/past-forever") == [
+        "offers issue 91 as a starter, but it's closed", "offers issue 49 as a starter, but it's closed"]
+
+
+def test_a_starter_someone_claimed_is_flagged_unless_its_handed_to_them():
+    taken = {"state": "open", "assignees": ["mohamednabel91"], "user": "connabyss"}
+    facts = cd.Facts("", {}, issues(trawl_5=taken))
+    assert cd.starter_flags("Good first issues:\n- #5 trawl run --trace", facts, "connabyss/trawl") == [
+        "offers issue 5 as a starter, but it's assigned to mohamednabel91"]
+    assert cd.starter_flags("@mohamednabel91 it's yours: #5 is a good first issue.", facts,
+                            "connabyss/trawl") == []
+    # an open, unassigned one, or a closed issue named outside any offer, is fine
+    facts = cd.Facts("", {}, issues(trawl_5=OPEN, trawl_84=CLOSED))
+    assert cd.starter_flags("Good first issues:\n- #5\n\nFixes #84.", facts, "connabyss/trawl") == []
+
+
+def test_a_robots_post_loses_every_claude_footer():
+    # connabyss PR 88, 12-11: the welcome bot's thank-you (comment 7609559941) and the night-shift nudge
+    # (7608593877) each got "Generated by Claude Code" when a Claude session's connector edited them
+    thanks = f"Merged. Thanks @mohamednabel91.\n<!-- welcome:merged -->\n\n---\n{BY}"
+    out, fixed = cd.clean(thanks, robot=True)
+    assert out == "Merged. Thanks @mohamednabel91.\n<!-- welcome:merged -->" and fixed == {"footer": 1}
+    assert cd.clean(thanks)[0] == thanks  # CH's own posts keep their one footer
+    assert "github-actions[bot]" in cd.BOTS and "connabyss" not in cd.BOTS
+
+
+def test_review_round_edges_for_the_people_checks():
+    facts = cd.Facts("connabyss", MOHAMED, issues(trawl_5=OPEN, bite_5=CLOSED, trawl_12=OPEN))
+    # a wrong-author claim is still caught after Copy Desk links the login (the real clean-then-check order)
+    out, _ = cd.clean("@connabyss mohamednabel91's PR changes this.", repo="connabyss/trawl", facts=facts)
+    assert any("mohamednabel91's, but connabyss opened" in f for f in cd.people_flags(out, facts, "x[bot]"))
+    # "CH's PR #12" points at another PR
+    other = cd.Facts("mohamednabel91", MOHAMED)
+    assert cd.people_flags("Like CH's PR #12 did, thanks @mohamednabel91.", other, "connabyss") == []
+    # a link's label isn't a second reference: trawl 5 is open, bite 5 (closed) was never offered
+    text = "Good first issues: [issue 5](https://github.com/connabyss/trawl/issues/5)"
+    assert cd.starter_flags(text, facts, "connabyss/bite") == []
+    # a link-shaped bit inside code doesn't let the code be rewritten
+    for t in ("`[doc](https://e.com) issue 5`", "```\n[doc](https://e.com) issue 5\n```"):
+        assert cd.fix_refs(t, facts, "connabyss/trawl") == (t, 0)
+    # another project's name at the start of a sentence
+    assert cd.fix_refs("Pillow PR 5 fixes this.", facts, "connabyss/trawl")[1] == 0
+    assert cd.fix_refs("Took issue 5.", facts, "connabyss/trawl")[1] == 1
+
+
+def test_a_public_looking_name_that_resolves_to_a_private_address_is_refused():
+    assert cd.public_host("evil.example.org", lambda h: {"169.254.169.254"}) is False
+    assert cd.public_host("ok.example.org", lambda h: {"93.184.216.34"}) is True
+    assert cd.public_host("gone.example.org", lambda h: (_ for _ in ()).throw(OSError("no such name"))) is False
+
+
+def test_facts_reads_the_thread_and_the_issues_the_text_names(monkeypatch):
+    calls = []
+
+    def call(self, method, path, body=None):
+        calls.append(path)
+        if path.endswith("/issues/157"):
+            return {"state": "open", "user": {"login": "connabyss"}, "assignees": []}
+        if path.endswith("/issues/151"):
+            return {"state": "open", "user": {"login": "connabyss"}, "assignees": []}
+        if path.endswith("/issues/151/comments?per_page=100"):
+            return [{"user": {"login": "mohamednabel91"}}, {"user": {"login": "night-clerk-bite[bot]"}}]
+        if path.endswith("/comments?per_page=100"):
+            return []
+        if path == "/users/mohamednabel91":
+            return {"name": "Mohamed Nabil"}
+        raise cd.urllib.error.HTTPError(path, 404, "nope", {}, None)
+    monkeypatch.setattr(cd.GitHub, "call", call)
+    f = cd.GitHub("t", "connabyss/trawl").facts(157, "connabyss", "From Mohamed's feedback in issue 151.")
+    assert f.author == "connabyss" and f.people == {"mohamednabel91": "Mohamed Nabil"}
+    assert "mohamednabel91" not in f.here  # he's on issue 151, not on this PR: an @mention is the only way he hears
+    assert cd.people_flags("From Mohamed's feedback in issue 151.", f, "connabyss")
+
+
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))

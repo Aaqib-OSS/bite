@@ -1,0 +1,34 @@
+name: Stranger sweep
+
+# Once a day, read every pinned issue, pinned Discussion and welcome Discussion in CH's public repos the way a
+# newcomer would (.github/stranger_sweep.py): starters that got closed or assigned, dead links, claude.ai links a
+# stranger can't open, and repos with outside pull requests that don't run Copy Desk. What it finds goes in one
+# issue here, edited in place and closed when clean. It never edits anyone's post. Plain code, no AI, no key.
+# Off switch: set the repository variable STRANGER_SWEEP_OFF to true.
+on:
+  schedule:
+    - cron: "17 13 * * *"   # 8:17 AM Eastern, before the day starts
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: stranger-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    if: github.repository_owner == 'connabyss' && vars.STRANGER_SWEEP_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read     # the sweep's own code, and other repos' workflow files
+      issues: write      # keep the one report issue
+      discussions: read  # pinned and welcome Discussions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/stranger_sweep.py
