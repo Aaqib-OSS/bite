@@ -2683,6 +2683,19 @@ def write_card(root: Path, n: int, total: int, trend_line: str = "") -> Path | N
     words = ("Every change Bite checked had a test that noticed it." if done else
              ("No test noticed the one change Bite checked." if total == 1 else
               f"A test noticed {n} of the {total} changes Bite checked."))
+    trend_color = "#e0a84a" if trend_line.startswith("Down") else "#5fbf86"
+    trend_svg = (
+        f'<text x="450" y="444" font-size="30" fill="{trend_color}">{e(trend_line)}</text>'
+        if trend_line else ""
+    )
+    stamp_svg = (
+        '<g transform="rotate(-8 225 545)" fill="none" stroke="#5fbf86" stroke-linejoin="round">'
+        '<rect x="105" y="510" width="240" height="70" rx="5" stroke-width="7"/>'
+        '<rect x="115" y="520" width="220" height="50" rx="2" stroke-width="2"/>'
+        '<text x="225" y="554" fill="#5fbf86" stroke="none" '
+        'font-family="system-ui,-apple-system,\'Segoe UI\',sans-serif" font-size="25" '
+        'font-weight="800" letter-spacing="1.3" text-anchor="middle">BITE-PROOF</text></g>'
+    ) if done else ""
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img"
  aria-label="Bite score for {e(root.name)}: {n} of {total} changes noticed by a test">
 <rect width="1200" height="630" fill="#161615"/>
@@ -2694,9 +2707,10 @@ def write_card(root: Path, n: int, total: int, trend_line: str = "") -> Path | N
 <text x="450" y="150" font-size="34" fill="#9a9992">Bite score · {e(root.name[:40])}</text>
 <text x="442" y="320" font-size="{190 if len(f"{n}/{total}") <= 5 else 130}" font-weight="700" fill="{color}">{n}/{total}</text>
 <text x="450" y="392" font-size="30">{e(words)}</text>
-{f'<text x="450" y="444" font-size="30" fill="{"#e0a84a" if trend_line.startswith("Down") else "#5fbf86"}">{e(trend_line)}</text>' if trend_line else ""}
+{trend_svg}
 <text x="450" y="560" font-size="24" fill="#9a9992">{date.today().isoformat()} · if this change disappeared, would any test notice?</text>
 <text x="450" y="596" font-size="24" fill="#9a9992">github.com/connabyss/bite</text></g>
+{stamp_svg}
 </svg>
 """
     p = proof_dir(root) / "card.svg"
