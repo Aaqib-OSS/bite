@@ -5,8 +5,7 @@ It shows up on GitHub as night-clerk-bite[bot] (a GitHub App) and keeps the ledg
   for people learning to code (CH included), not a review: tests and code checks stay with Bite and CodeRabbit.
   Edited in place when new commits land. Written by a local model (LM Studio) only, so it costs nothing to run:
   a diff too long for it to read at once is read in parts, and the note is written from those parts.
-- digest: once each morning, one tidy entry on the ledger issue rolling up the night: what merged, what opened,
-  new issues, and the night's lessons. Built from its own notes by plain code, no model.
+- digest: RETIRED 12-11 with the Night Ledger (see RETIRED): it was a daily roll-up nobody read.
 - label: new issues with no label get one or two of the repo's own labels, picked by the local model.
 - referee: when a review bot (CodeRabbit, Copilot, Bite ...) asks for a change on a pull request, one comment that
   weighs what the bots said: fix it or skip it, with a reason and a suggested change as text. With two or more bots
@@ -14,7 +13,7 @@ It shows up on GitHub as night-clerk-bite[bot] (a GitHub App) and keeps the ledg
   of a new push in the usual case (watch_seconds, best effort), so a verdict doesn't sit on code that was fixed. When there's nothing to
   act on and it hasn't spoken yet, it stays quiet. It only suggests: it can't
   push (its token has Contents: read), so nothing changes unless CH or a helper makes the change.
-- idea: once a week, one small, concrete improvement for each repo, posted on that repo's ledger issue.
+- idea: RETIRED 12-11 with the Night Ledger (it posted the same idea two weeks running).
 - shelf: once a day, when a repo has fewer than 3 unassigned "good first issue"s, the local model suggests a new
   starter issue and bot/starter_shelf.py checks it hard (every number recomputed, files checked, no repeats) before
   it is opened. At most 2 a day per repo. Off switch: a file named SHELF_OFF next to this one, or jobs.shelf false.
@@ -83,7 +82,7 @@ DEFAULTS = {
     # between full passes, a quick look this often for new commits on pull requests that have a referee verdict,
     # so a verdict about code that was just fixed is weighed again within about a minute (0 turns it off)
     "watch_seconds": 60,
-    "jobs": {"explain": True, "digest": True, "label": True, "referee": True, "idea": True, "shelf": False, "teammate": False,
+    "jobs": {"explain": True, "digest": False, "label": True, "referee": True, "idea": False, "shelf": False, "teammate": False,
              "trawl_teammate": False, "siege": True, "hunt": False, "wake": False,
              # the org chart's PC seats: monthly hiring (hiring.py), the CH simulator's monthly grade (ch_sim.py),
              # the weekly OEIS research scout (scout.py)
@@ -168,6 +167,13 @@ DEFAULTS = {
 
 # ---------------------------------------------------------------- settings and state
 
+# The Night Ledger is closed (CH 12-11, "seems almost like fluff"): 42 daily digests since 11-30 with no reaction or
+# reply, the weekly idea posted the same idea twice, and the monthly hiring and taste posts went on it too. What
+# merged is already on the profile's Shift Report, in each PR's lesson and in the 10 PM ping. These jobs stay off
+# even where an older night_clerk.json still turns them on.
+RETIRED = ("digest", "idea", "hire", "taste")
+
+
 def load_config(path):
     cfg = json.loads(json.dumps(DEFAULTS))
     if path.exists():
@@ -175,6 +181,8 @@ def load_config(path):
         jobs = {**cfg["jobs"], **user.pop("jobs", {})}
         cfg.update(user)
         cfg["jobs"] = jobs
+    for job in RETIRED:
+        cfg["jobs"][job] = False
     return cfg
 
 

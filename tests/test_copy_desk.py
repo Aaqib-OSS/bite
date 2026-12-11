@@ -369,6 +369,27 @@ def test_outside_contributors_are_never_touched(tmp_path, monkeypatch):
     assert cd.run_event() == 0
 
 
+def test_flag_notes_are_off_and_an_old_note_clears_itself(tmp_path, monkeypatch):
+    # CH 12-11: "Copy Desk is just confusing me right now" (false starter flags on PF issue 81 and bite PR 420).
+    # Only the silent fixes run; a flag never reaches a note, and the note for that text is emptied.
+    ev = {"action": "edited", "issue": {"number": 420, "user": {"login": "connabyss"}},
+          "comment": {"user": {"login": "connabyss"}, "body": "Good first issues: #403 and #407. NaN left over.",
+                      "html_url": "https://github.com/connabyss/bite/issues/420#issuecomment-1", "url": "api"}}
+    p = tmp_path / "ev.json"
+    p.write_text(json.dumps(ev), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "issue_comment")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(p))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "connabyss/bite")
+    monkeypatch.setattr(cd.GitHub, "facts", lambda self, *a: cd.NO_FACTS)
+    monkeypatch.setattr(cd, "fix_live", lambda gh, path, *a: (ev["comment"]["body"], {}))
+    monkeypatch.setattr(cd, "find_flags", lambda *a, **k: ["robot leftovers: NaN"])
+    monkeypatch.setattr(cd, "starter_flags", lambda *a, **k: ["offers issue 403 as a starter, but it's closed"])
+    kept = []
+    monkeypatch.setattr(cd, "update_note", lambda gh, number, key, label, url, flags: kept.append(flags))
+    assert cd.run_event() == 0
+    assert kept == [[]] and cd.FLAG_NOTES is False
+
+
 # ---- people and issues (12-11: five slips CH caught himself in front of a first-time contributor)
 
 MOHAMED = {"mohamednabel91": "Mohamed Nabil"}
@@ -584,6 +605,27 @@ def test_a_starter_word_that_describes_a_label_is_not_an_offer():
     # a real offer later on the same line still counts, but only for what it offers
     offer = "See trawl issue 148 for context. Grab one: https://github.com/connabyss/trawl/issues/84"
     assert cd.starter_flags(offer, facts, "connabyss/bite") == ["offers connabyss/trawl#84 as a starter, but it's closed"]
+
+
+def test_a_list_of_merged_pr_titles_that_mentions_starter_issues_offers_nothing():
+    # PF issue 81, 12-11 (Copy Desk note 7621333002, CH: "feels like a hallucination"): the Night Ledger listed
+    # PR 182 "... no starter issues for token errors" and, further down, PR 164 "33 more Today's loops (#49)".
+    # Copy Desk read the first as an offer and the second as offering the closed issue 49.
+    text = ("**Merged**\n"
+            "- #182 fix(discussions): edit the pinned posts with the bots' app; no starter issues for token errors"
+            "<br>Added logic to skip filing starter issues for token or secret errors.\n"
+            "- #180 fix(welcome): a quote no longer stops at \"e.g.\"\n"
+            "- #164 feat(page): 33 more Today's loops (#49)<br>The list of daily loops was extended.\n")
+    facts = cd.Facts("", {}, issues(past_forever_49=CLOSED))
+    assert cd.starter_flags(text, facts, "connabyss/past-forever") == []
+    # each half of the fix on its own (CodeRabbit on 419): "no" before a starter word, outside any list...
+    assert cd.starter_flags("No starter issues left after #49 merged.", facts, "connabyss/past-forever") == []
+    # ...and a real starter word in one list item doesn't reach the items under it
+    sibling = "- #190 docs: list the starter issues on the README\n- #164 feat(page): 33 more Today's loops (#49)"
+    assert cd.starter_flags(sibling, facts, "connabyss/past-forever") == []
+    # a real offer in a list item still covers that item
+    offer = "- Grab a good first issue: #49 needs 30 new Today's loops.\n- #164 the loops PR"
+    assert cd.starter_flags(offer, facts, "connabyss/past-forever") == ["offers issue 49 as a starter, but it's closed"]
 
 
 def test_a_merged_pull_request_named_near_starters_is_not_a_closed_starter():

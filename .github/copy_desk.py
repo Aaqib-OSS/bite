@@ -49,6 +49,11 @@ OWNERS = {"connabyss", "night-clerk-bite[bot]", "connabyss-bots[bot]", "claude[b
 # edit a Claude session makes, bot comments included), so on their posts every such footer comes out
 BOTS = {"night-clerk-bite[bot]", "connabyss-bots[bot]", "github-actions[bot]"}
 MARK = "<!-- copy-desk -->"
+# Flag notes are off (CH 12-11, "Copy Desk is just confusing me right now"): on one day they called a merged PR's
+# title an offer of a closed starter (PF issue 81) and a PR that only names issues 403/407 an offer of them (bite
+# PR 420). Only the silent fixes run (doubled footers, UK spelling, bare "#N"). With this off, any old note clears
+# itself the next time its text is touched. Flags come back only with a test set of real posts that they get right.
+FLAG_NOTES = False
 STATE_RE = re.compile(r"<!-- copy-desk-state (.*?) -->", re.S)
 LEDGER_BRANCH = "copy-desk"
 LEDGER_FILE = "caught.jsonl"
@@ -554,9 +559,10 @@ REF_ANY = re.compile(r"(?:https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/
 
 
 # words in front of a starter word that describe a label instead of offering anything: "offered as a good first
-# issue", "labeled help wanted", "still wearing the starter label"
-DESCRIBED = re.compile(r"(?i)\b(?:offered|labell?ed|marked|tagged|flagged|filed|shown|listed|carr(?:y|ies|ied)|"
-                       r"wear(?:s|ing)?|took|take|taking)\s+(?:as\s+)?(?:(?:a|an|the)\s+)?$")
+# issue", "labeled help wanted", "still wearing the starter label", and words that say no offer is made: "no starter
+# issues for token errors", "skip filing starter issues" (PF issue 81, 12-11: a merged PR's title said that)
+DESCRIBED = re.compile(r"(?i)\b(?:offered|labell?ed|marked|tagged|flagged|filed|filing|shown|listed|carr(?:y|ies|ied)|"
+                       r"wear(?:s|ing)?|took|take|taking|no|not|never|without)\s+(?:as\s+)?(?:(?:a|an|the|any)\s+)?$")
 
 
 def offer(line):
@@ -578,7 +584,9 @@ def starter_sections(text):
             # only what comes after the offer on its own line: "trawl 148 (... offered as a starter)" earlier in
             # the line is a mention, not an offer (bite PR 405's own description, 12-11)
             j, chunk = i + 1, [lines[i][m.start():]]
-            while j < len(lines):
+            # a starter word inside a list item offers only that item, not the rest of the list under it (a list
+            # of merged PRs where one title mentions starter issues, PF issue 81, 12-11)
+            while j < len(lines) and not ITEM.match(lines[i]):
                 ln = lines[j]
                 if re.match(r"^\s{0,3}#{1,6}\s", ln):
                     break
@@ -1015,6 +1023,8 @@ def run_event():
             pass
     else:
         flags += people_flags(new, facts, author) + starter_flags(new, facts, gh.repo)
+    if not FLAG_NOTES:
+        flags = []
     key = f"{kind}:{url.rsplit('#', 1)[-1] if '#' in url else number}"
     label = {"pull request": "PR description", "issue": "issue text"}.get(kind, kind)
     try:

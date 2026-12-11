@@ -857,14 +857,30 @@ def test_open_profile_prs_alone_are_enough_to_send_the_ping():
                    lambda r: gh, "connabyss", lambda: False)
 
 
+class OpenPRs:
+    """Fake public API: every pull request is still open (a nudge reads it fresh first)."""
+
+    def __init__(self, closed=()):
+        self.closed, self.reads = set(closed), []
+
+    def get(self, path):
+        self.reads.append(path)
+        n = int(path.split("/")[-1])
+        return {"number": n, "state": "closed" if n in self.closed else "open",
+                "merged_at": "2026-12-11T17:13:00Z" if n in self.closed else None}
+
+    def pages(self, path, limit=10):
+        return [{"filename": "README.md"}]
+
+
 def test_the_fast_lane_nudges_once_on_a_pr_only_ch_can_move_after_an_hour():
-    gh = GH({})
+    gh = GH({n: pr(n, author="someone") for n in (382, 383, 384)})
     held = {"repo": REPO, "pr": 382, "title": "ci", "url": "u", "bucket": "hold", "needs": "ch",
-            "why": "touches .github/", "opened": NOW - 2 * 3600}
+            "why": "touches .github/", "opened": NOW - 2 * 3600, "author": "someone"}
     fresh = {**held, "pr": 383, "opened": NOW - 600}
     wait = {**held, "pr": 384, "bucket": "wait", "needs": None}
     site = {"repo": "connabyss/connabyss.github.io", "pr": 31, "title": "seat links", "url": "s",
-            "opened": NOW - 3 * 3600, "draft": False}
+            "opened": NOW - 3 * 3600, "draft": False, "author": "someone"}
     st = {"sorted": {"board": [held, fresh, wait]}, "issues": {"prs": [site]}}
     cfg = {**CFG, "ping_issue": {"repo": REPO, "number": 380}}
 
@@ -872,18 +888,19 @@ def test_the_fast_lane_nudges_once_on_a_pr_only_ch_can_move_after_an_hour():
         if repo == "connabyss/connabyss.github.io":
             raise OSError("404: app not installed")
         return gh
-    assert so.nudge(cfg, st, NOW, print, gh_for, "connabyss", lambda: False) == [
+    assert so.nudge(cfg, st, NOW, print, gh_for, "connabyss", lambda: False, OpenPRs()) == [
         f"{REPO}#382", "connabyss/connabyss.github.io#31"]
     paths = [c[1] for c in gh.calls]
     assert paths == [f"/repos/{REPO}/issues/382/comments", f"/repos/{REPO}/issues/380/comments"]  # site -> ping issue
     assert all(c[2]["body"].startswith("@connabyss") for c in gh.calls) and "[connabyss.github.io #31](s)" in gh.calls[1][2]["body"]
-    assert so.nudge(cfg, st, NOW + 7200, print, gh_for, "connabyss", lambda: False) == [f"{REPO}#383"]  # never again
+    assert so.nudge(cfg, st, NOW + 7200, print, gh_for, "connabyss", lambda: False, OpenPRs()) == [
+        f"{REPO}#383"]  # never again
 
 
 def test_the_fast_lane_respects_the_off_switch_and_dry_run():
     held = {"repo": REPO, "pr": 1, "title": "t", "url": "u", "bucket": "hold", "needs": "ch", "why": "w",
-            "opened": NOW - 7200}
-    gh = GH({})
+            "opened": NOW - 7200, "author": "someone"}
+    gh = GH({1: pr(1, author="someone")})
     st = {"sorted": {"board": [held]}}
     assert so.nudge(CFG, st, NOW, print, lambda r: gh, "connabyss", lambda: True) == [] and gh.calls == []
     assert so.nudge({**CFG, "dry_run": True}, st, NOW, print, lambda r: gh, "connabyss") == [f"{REPO}#1"]
@@ -924,13 +941,13 @@ def test_the_fast_lane_fallback_respects_the_off_switch_and_records_last_beyond_
                 raise OSError("404")
         return Fails({})
     held = {"repo": REPO, "pr": 1, "title": "t", "url": "u", "bucket": "hold", "needs": "ch", "why": "w",
-            "opened": NOW - 7200}
+            "opened": NOW - 7200, "author": "someone"}
     cfg = {**CFG, "ping_issue": {"repo": REPO, "number": 380}}
     assert so.nudge(cfg, {"sorted": {"board": [held]}}, NOW, print, gh_for, "connabyss",
-                    lambda: switch["off"]) == []
+                    lambda: switch["off"], OpenPRs()) == []
     many = [{**held, "pr": n} for n in range(600)]
     st = {"sorted": {"board": many}}
-    gh = GH({})
+    gh = GH({n: pr(n, author="someone") for n in range(600)})
     assert len(so.nudge(cfg, st, NOW, print, lambda r: gh, "connabyss", lambda: False)) == 600
     assert so.nudge(cfg, st, NOW + 3600, print, lambda r: gh, "connabyss", lambda: False) == []  # none repeated
     assert len(gh.calls) == 600
@@ -1419,7 +1436,7 @@ def test_the_fast_lane_never_says_opened_as_you_on_someone_elses_pr_and_names_th
             if path.endswith("/files"):
                 return [{"filename": "README.md"}]
             return super().pages(path, limit)
-    gh = Files({})
+    gh = Files({88: pr(88, author="mohamednabel91"), 81: pr(81)})
     st, cfg = {}, {**CFG, "pr_watch_repos": ["connabyss/connabyss"]}
     found = [issue(88, "fix(room)", login="mohamednabel91", pull_request={}, created="2026-12-11T01:00:00Z"),
              issue(81, "feat(profile)", login="connabyss", pull_request={}, created="2026-12-11T01:00:00Z")]
@@ -1427,13 +1444,44 @@ def test_the_fast_lane_never_says_opened_as_you_on_someone_elses_pr_and_names_th
     assert [p["author"] for p in st["issues"]["prs"]] == ["mohamednabel91", "connabyss"]
     watched = [{**p, "opened": NOW - 7200} for p in st["issues"]["prs"]]
     sent = so.nudge(CFG, {"issues": {"prs": watched}}, NOW, print, lambda r: gh, "connabyss", lambda: False)
-    assert len(sent) == 2
-    theirs, mine = (c[2]["body"] for c in gh.calls)
+    assert sent == ["connabyss/connabyss#88"]  # PR 81 is ours (CH's login): Claude merges it, no nudge (12-11)
+    (theirs,) = (c[2]["body"] for c in gh.calls)
     assert "opened as you" not in theirs and "Your PR" not in theirs and "under your name" not in theirs
     assert theirs.startswith("@connabyss mohamednabel91's PR (an outside contributor) changes "
                              ".github/scripts/room/room.py, a file only you can OK. Review it, then merge or close it.")
-    assert mine.startswith("@connabyss Your PR is still open, and nothing on this repo merges by itself. "
-                           "Merge or close it. Our tools opened it under your name")
+
+
+def test_the_fast_lane_never_nudges_a_pr_that_merged_since_the_sort_or_one_of_ours():
+    # 12-11: bite 417 got "a file only you can OK" 26 minutes after the check-in merged it, and 8 of the day's 18
+    # nudges landed on merged or closed PRs: the sort's list was half an hour old. Every one was ours, too.
+    gh = GH({417: pr(417, author="someone", state="closed", merged_at="2026-12-11T17:13:00Z"),
+             418: pr(418, author="someone"), 419: pr(419)})
+    held = {"repo": REPO, "pr": 417, "title": "t", "url": "u", "bucket": "hold", "needs": "ch", "kind": "ch_files",
+            "why": "touches .github/x.py, which needs CH's OK in his own words", "opened": NOW - 7200,
+            "author": "someone"}
+    ours = {**held, "pr": 419, "author": "connabyss"}
+    bot = {**held, "pr": 420, "author": "night-clerk-bite[bot]"}
+    st = {"sorted": {"board": [held, ours, bot]}}
+    assert so.nudge(CFG, st, NOW, print, lambda r: gh, "connabyss", lambda: False, OpenPRs()) == []
+    assert gh.calls == []
+    assert so.nudge(CFG, st, NOW + 3600, print, lambda r: gh, "connabyss", lambda: False, OpenPRs()) == []  # still shut
+    assert f"{REPO}#417" not in st["nudged"]  # nothing recorded: if it's reopened, it still gets its one nudge
+    gh.prs[417] = pr(417, author="someone")  # reopened
+    assert so.nudge(CFG, st, NOW + 7200, print, lambda r: gh, "connabyss", lambda: False, OpenPRs()) == [f"{REPO}#417"]
+    gh.calls.clear()
+    st["sorted"]["board"].append({**held, "pr": 418})  # an outside PR that's really still open still gets one
+    assert so.nudge(CFG, st, NOW + 7200, print, lambda r: gh, "connabyss", lambda: False, OpenPRs()) == [f"{REPO}#418"]
+
+    class Down(GH):
+        def get(self, path):
+            raise OSError("502")
+
+    class PublicDown(OpenPRs):
+        def get(self, path):
+            raise OSError("rate limited")
+    st = {"sorted": {"board": [{**held, "pr": 421}]}}
+    assert so.nudge(CFG, st, NOW, print, lambda r: Down({}), "connabyss", lambda: False, PublicDown()) == []
+    assert "421" not in str(st["nudged"])  # couldn't check: tries again next pass, never nudges blind
 
 
 def test_the_nudge_text_never_guesses_whose_pr_it_is_and_says_why_in_plain_words():

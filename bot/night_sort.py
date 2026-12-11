@@ -589,6 +589,12 @@ class Public:
                 return out
         return out
 
+    def get(self, path):
+        req = urllib.request.Request(f"https://api.github.com{path}",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "night-clerk"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+
 
 def issues(cfg, st, now, log, gh_for, stopped=lambda: False, public=None):
     """Sort every open bot-raised issue, and list open PRs on pr_watch_repos (the profile and the site: our tools
@@ -679,9 +685,30 @@ def nudge_text(b, owner, files=""):
     return f"{whose} {reason}. {todo}.{note}"
 
 
+def outside(b, owner):
+    """A PR an outside person opened. Only those can need CH: since 12-10 Claude may merge any PR of ours (his
+    login, our bots), so a nudge on one is noise (12-11: 18 nudges a day, every one on a PR the check-in merged)."""
+    who = (b.get("author") or "").strip().lower()
+    return bool(who) and who != owner.lower() and not who.endswith("[bot]")
+
+
+def still_open(b, gh_for, public=None):
+    """Read the PR fresh right before a nudge: the sort's list can be half an hour old (12-11: bite 417 got its
+    nudge 26 minutes after it merged, and 8 of a day's 18 nudges landed on merged or closed PRs). None when it
+    couldn't be read: then nobody is nudged this pass."""
+    path = f"/repos/{b['repo']}/pulls/{b['pr']}"
+    for reader in ("app", "public"):
+        try:
+            got = (gh_for(b["repo"]) if reader == "app" else public or Public()).get(path)
+            return got.get("state") == "open" and not got.get("merged_at") and not got.get("draft")
+        except (urllib.error.URLError, OSError, ValueError, KeyError, PermissionError, AttributeError):
+            continue
+    return None
+
+
 def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False, public=None):
-    """Don't make CH wait for 10 PM when only he can move a PR: one @mention per PR, right away, once it has
-    waited nudge_after_hours (1). Covers PRs held for his OK and every open PR on pr_watch_repos (the profile and
+    """Don't make CH wait for 10 PM when only he can move an outside contributor's PR: one @mention per PR, once
+    it has waited nudge_after_hours (1) and a fresh read says it's still open. Covers PRs held for his OK and every open PR on pr_watch_repos (the profile and
     the site, which nothing else ever notifies him about). On a repo the app can't comment on, the mention goes on
     the ping issue instead, with the link. Never repeated for the same PR. Returns the PRs it nudged."""
     after = float(cfg.get("nudge_after_hours", 1)) * 3600
@@ -697,8 +724,14 @@ def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False, public=None):
         if key in done:
             done[key] = now  # still waiting: keep the record as long as the PR keeps showing up
             continue
-        if b.get("draft") or not b.get("opened") or now - b["opened"] < after:
+        if b.get("draft") or not b.get("opened") or now - b["opened"] < after or not outside(b, owner):
             continue
+        fresh = still_open(b, gh_for, public)
+        if fresh is None:
+            log(f"~ night shift: couldn't check {key} is still open, so no nudge this pass")
+            continue
+        if not fresh:  # merged, closed or back to draft since the sort: nothing to ask now, and nothing recorded,
+            continue   # so a PR that's reopened or marked ready again still gets its one nudge
         files = ""
         if not b.get("bucket") and b["repo"] not in SITE_REPOS:  # a watched PR: its files say why it needs CH
             path = f"/repos/{b['repo']}/pulls/{b['pr']}/files"

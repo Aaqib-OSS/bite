@@ -384,12 +384,22 @@ def test_config_merges_jobs(tmp_path):
     p = tmp_path / "c.json"
     p.write_text(json.dumps({"app_id": "1", "jobs": {"label": False}}), encoding="utf-8")
     cfg = nc.load_config(p)
-    assert cfg["app_id"] == "1" and cfg["jobs"] == {"explain": True, "digest": True, "label": False,
-                                                    "referee": True, "idea": True, "shelf": False, "teammate": False, "trawl_teammate": False,
+    assert cfg["app_id"] == "1" and cfg["jobs"] == {"explain": True, "digest": False, "label": False,
+                                                    "referee": True, "idea": False, "shelf": False, "teammate": False, "trawl_teammate": False,
                                                     "siege": True, "hunt": False, "wake": False,
                                                     "hire": False, "taste": False, "scout": False, "explain_back": False,
                                                     "night_shift": False, "night_sort": False}  # merges nothing until CH turns it on
     assert cfg["dry_run"] is True  # safe until CH turns it on
+
+
+def test_the_night_ledger_jobs_stay_retired_even_when_an_old_config_turns_them_on(tmp_path):
+    # CH 12-11: the Night Ledger was fluff (42 digests, no reaction or reply). The PC's night_clerk.json still
+    # says digest/idea/hire/taste: true, and must not bring them back.
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"jobs": {"digest": True, "idea": True, "hire": True, "taste": True, "label": True}}),
+                 encoding="utf-8")
+    jobs = nc.load_config(p)["jobs"]
+    assert [jobs[j] for j in ("digest", "idea", "hire", "taste")] == [False] * 4 and jobs["label"] is True
 
 
 def test_dry_run_posts_nothing():
