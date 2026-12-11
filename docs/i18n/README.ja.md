@@ -1,6 +1,6 @@
 # Bite（日本語）
 
-[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · **日本語** · [Português (Brasil)](README.pt-BR.md) · [한국어](README.ko.md)
+[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · **日本語** · [Português (Brasil)](README.pt-BR.md) · [Bahasa Indonesia](README.id.md) · [한국어](README.ko.md)
 
 > この短い翻訳は AI の助けを借りて作りました。おかしなところがあれば、issue か pull request で教えてください。いちばん詳しく新しいのは英語版です。
 

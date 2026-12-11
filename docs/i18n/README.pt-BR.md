@@ -1,6 +1,6 @@
 # Bite (Português do Brasil)
 
-[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **Português (Brasil)** · [한국어](README.ko.md)
+[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **Português (Brasil)** · [Bahasa Indonesia](README.id.md) · [한국어](README.ko.md)
 
 > Esta tradução curta foi feita com ajuda de IA. Se algo soar estranho, abra uma issue ou um pull request. A versão em inglês é a completa e a mais recente.
 

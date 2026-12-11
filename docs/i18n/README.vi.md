@@ -1,6 +1,6 @@
 # Bite (Tiếng Việt)
 
-[English](../../README.md) · **Tiếng Việt** · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · [한국어](README.ko.md)
+[English](../../README.md) · **Tiếng Việt** · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · [Bahasa Indonesia](README.id.md) · [한국어](README.ko.md)
 
 > Bản dịch ngắn này được làm với sự trợ giúp của AI. Nếu bạn thấy chỗ nào dịch chưa đúng, hãy mở issue hoặc pull request. Bản tiếng Anh là bản đầy đủ và mới nhất.
 

@@ -1,6 +1,6 @@
 # Bite (한국어)
 
-[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · **한국어**
+[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · [Bahasa Indonesia](README.id.md) · **한국어**
 
 > 이 짧은 번역은 AI의 도움을 받아 만들었습니다. 어색한 부분이 있으면 issue나 pull request를 열어 주세요. 가장 자세하고 최신인 것은 영어판입니다.
 
