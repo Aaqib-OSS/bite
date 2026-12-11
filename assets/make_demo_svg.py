@@ -3,9 +3,14 @@
 The command types itself out, a spinner turns while the tests run, then the results appear. All timing uses
 SVG <animate> on one shared loop, so it plays inside a plain <img> on GitHub with no script.
 Run: python assets/make_demo_svg.py assets/bite-demo.svg
+     python assets/make_demo_svg.py assets/bite-demo-phone.svg --phone   (lines wrapped for a phone screen)
 """
 from html import escape
+from pathlib import Path
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from svg_wrap import PHONE_COLS, wrap  # noqa: E402
 
 W, LH, PAD, TOP, CW = 860, 22, 18, 44, 8.4  # CW: one character's width at 14px monospace
 G, Y, D, T = "#7ee787", "#e3b341", "#8b949e", "#e6edf3"
@@ -28,6 +33,17 @@ LINES = [
     (5.5, []),
     (6.2, [("0s, $0.00", D, 0)]),
 ]
+SPIN_LINE = 3  # the "free check" line: the spinner turns at its end
+PHONE = "--phone" in sys.argv[2:]
+if PHONE:  # every line wrapped to fit a phone, and the spinner follows its line's last piece
+    W = round(2 * PAD + PHONE_COLS * CW)
+    wrapped = []
+    for i, (t, parts) in enumerate(LINES):
+        pieces = wrap(parts) if parts else [parts]
+        wrapped += [(t, p) for p in pieces]
+        if i == 3:
+            SPIN_LINE = len(wrapped) - 1
+    LINES = wrapped
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 END = 0.985  # everything clears just before the loop restarts
 
@@ -81,11 +97,11 @@ for i, (t, parts) in enumerate(LINES):
     out.append(f'<text x="{PAD}" y="{y(i)}" opacity="0" xml:space="preserve">{spans}{show(t)}</text>')
 
 # Spinner at the end of the "free check" line while the tests run.
-sx = PAD + (len(LINES[3][1][0][0]) + 1) * CW
+sx = PAD + (sum(len(p[0]) for p in LINES[SPIN_LINE][1]) + 1) * CW
 n = int((RUN_TO - RUN_FROM) / 0.1)
 for f in range(n):
     t0 = RUN_FROM + f * 0.1
-    out.append(f'<text x="{sx:.1f}" y="{y(3)}" fill="{Y}" opacity="0">{SPIN[f % len(SPIN)]}{show(t0, t0 + 0.1)}</text>')
+    out.append(f'<text x="{sx:.1f}" y="{y(SPIN_LINE)}" fill="{Y}" opacity="0">{SPIN[f % len(SPIN)]}{show(t0, t0 + 0.1)}</text>')
 
 out.append("</svg>")
 with open(sys.argv[1], "w", encoding="utf-8") as fh:

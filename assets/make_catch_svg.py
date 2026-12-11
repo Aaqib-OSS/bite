@@ -3,9 +3,14 @@
 Every result in it is real output, rerun on commit 3614c96 of fellowapp/prosemirror-py. Lines appear at set times
 and commands type themselves out, with SVG <animate> only, so it plays inside a plain <img> on GitHub.
 Run: python assets/make_catch_svg.py assets/bite-catch.svg
+     python assets/make_catch_svg.py assets/bite-catch-phone.svg --phone   (lines wrapped for a phone screen)
 """
 import sys
 from html import escape
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from svg_wrap import PHONE_COLS, wrap  # noqa: E402
 
 G, Y, D, T, R, B = "#7ee787", "#e3b341", "#8b949e", "#e6edf3", "#ff7b72", "#79c0ff"
 LH, PAD, TOP, CW = 22, 18, 44, 8.4  # CW: one character's width at 14px monospace
@@ -79,4 +84,8 @@ L = [
     (7.8, [("Reported as prosemirror-py #335. The tested fix, #336, was merged.", T, 0)]),
     (8.6, [("Rerun today on commit 3614c96: same result. Details: docs/track-record.md", D, 0)]),
 ]
-write(sys.argv[1], "Bite's real catch: a Claude commit said it fixed a memory leak; its own tests passed, Bite's test of the claim failed", L, 20.0)
+PHONE = "--phone" in sys.argv[2:]
+if PHONE:  # every line wrapped to fit a phone; a typed command is short enough as it is
+    L = [w for line in L for w in ([line] if len(line) == 3 or not line[1] else [(line[0], p) for p in wrap(line[1])])]
+write(sys.argv[1], "Bite's real catch: a Claude commit said it fixed a memory leak; its own tests passed, Bite's test of the claim failed", L, 20.0,
+      width=round(2 * PAD + PHONE_COLS * CW) if PHONE else 860)

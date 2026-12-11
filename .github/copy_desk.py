@@ -553,14 +553,31 @@ REF_ANY = re.compile(r"(?:https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/
                      r"|(?<![\w&/#\[\]`])(?:([\w.-]+/[\w.-]+))?#(\d{1,6})(?![\w-])")
 
 
+# words in front of a starter word that describe a label instead of offering anything: "offered as a good first
+# issue", "labeled help wanted", "still wearing the starter label"
+DESCRIBED = re.compile(r"(?i)\b(?:offered|labell?ed|marked|tagged|flagged|filed|shown|listed|carr(?:y|ies|ied)|"
+                       r"wear(?:s|ing)?|took|take|taking)\s+(?:as\s+)?(?:(?:a|an|the)\s+)?$")
+
+
+def offer(line):
+    """The first starter word in a line that really offers something, or None."""
+    for m in STARTER.finditer(line):
+        if not DESCRIBED.search(line[:m.start()]):
+            return m
+    return None
+
+
 def starter_sections(text):
     """The bits of text that offer issues: a line with a starter word, plus the list or lines right under it,
     up to the next heading or a blank line that isn't followed by more of the list."""
     lines = (text or "").split("\n")
     out, i = [], 0
     while i < len(lines):
-        if STARTER.search(lines[i]):
-            j, chunk = i + 1, [lines[i]]
+        m = offer(lines[i])
+        if m:
+            # only what comes after the offer on its own line: "trawl 148 (... offered as a starter)" earlier in
+            # the line is a mention, not an offer (bite PR 405's own description, 12-11)
+            j, chunk = i + 1, [lines[i][m.start():]]
             while j < len(lines):
                 ln = lines[j]
                 if re.match(r"^\s{0,3}#{1,6}\s", ln):

@@ -570,3 +570,17 @@ def test_facts_reads_the_thread_and_the_issues_the_text_names(monkeypatch):
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_a_starter_word_that_describes_a_label_is_not_an_offer():
+    # bite PR 405's description (12-11) cited trawl 148 and described PF 179 as "offered as a good first issue":
+    # Copy Desk called that an offer of the closed trawl 148. Neither is an offer.
+    text = ("Checked: a dry run flagged [trawl issue 148](https://github.com/connabyss/trawl/issues/148) (Mohamed "
+            "waiting about 4 h) and [past-forever issue 179](https://github.com/connabyss/past-forever/issues/179) "
+            "(the welcome keeper failure offered as a good first issue).")
+    closed = {"state": "closed", "assignees": [], "user": "x"}
+    facts = cd.Facts("", {}, lambda repo, n: closed)
+    assert cd.starter_flags(text, facts, "connabyss/bite") == []
+    # a real offer later on the same line still counts, but only for what it offers
+    offer = "See trawl issue 148 for context. Grab one: https://github.com/connabyss/trawl/issues/84"
+    assert cd.starter_flags(offer, facts, "connabyss/bite") == ["offers connabyss/trawl#84 as a starter, but it's closed"]

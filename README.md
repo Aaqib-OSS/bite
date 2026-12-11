@@ -12,7 +12,7 @@
 Bite checks whether an AI coding agent's "fixed" is actually true.<br>
 It takes each fix back out of a copy of your project and runs your tests. Free, no key.
 
-<img alt="A real catch, rerun: a Claude commit in prosemirror-py said it fixed a memory leak. Its own 466 tests pass; Bite's test of the claim fails with assert 1 == 0. The fix was merged upstream." src="https://raw.githubusercontent.com/connabyss/bite/main/assets/bite-catch.svg" width="760">
+<picture><source media="(max-width: 700px)" srcset="https://raw.githubusercontent.com/connabyss/bite/main/assets/bite-catch-phone.svg"><img alt="A real catch, rerun: a Claude commit in prosemirror-py said it fixed a memory leak. Its own 466 tests pass; Bite's test of the claim fails with assert 1 == 0. The fix was merged upstream." src="https://raw.githubusercontent.com/connabyss/bite/main/assets/bite-catch.svg" width="760"></picture>
 
 [![PyPI](https://img.shields.io/pypi/v/bite-check?label=PyPI&color=24292f)](https://pypi.org/project/bite-check/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-24292f)](https://pypi.org/project/bite-check/)
@@ -36,7 +36,7 @@ python -m bite_check --free
 
 Outside a project, Bite first shows a demo on a tiny made-up one:
 
-<img alt="bite --demo: one fix is noticed by a test, the other has no test at all" src="https://raw.githubusercontent.com/connabyss/bite/main/assets/bite-demo.svg" width="760">
+<picture><source media="(max-width: 700px)" srcset="https://raw.githubusercontent.com/connabyss/bite/main/assets/bite-demo-phone.svg"><img alt="bite --demo: one fix is noticed by a test, the other has no test at all" src="https://raw.githubusercontent.com/connabyss/bite/main/assets/bite-demo.svg" width="760"></picture>
 
 To check your own project, type the second line
 and a space, drag your project's folder into the window (that types its path), and press Enter.

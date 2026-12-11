@@ -1,0 +1,68 @@
+name: Front desk
+
+# Every 10 minutes, look at all of CH's public repos for a person waiting on a reply, red or stuck CI, robot
+# issues a stranger would trip on and bot slips (.github/front_desk.py), and keep ONE always-open issue here
+# up to date, edited in place. A person waiting 10 minutes wakes the check-in by a comment on the open
+# "Front desk doorbell" pull request (none open = log only). While the Stranger sweep issue is open, it re-checks
+# that too, so a fixed post clears in minutes. Plain code, no AI, no key: $0 on a public repo.
+# It only runs main's own copy of the scripts and never checks out or runs anyone's code.
+# Off switch: set the repository variable FRONT_DESK_OFF to true.
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # fast pass: who's waiting, PR checks
+    - cron: "5 * * * *"      # full pass: also main CI, robot issues, bot slips
+  # here in bite, a fix (closing, relabeling, editing an issue or a welcome post) re-checks right away; other
+  # repos' fixes show at the next 10-minute pass. New comments wait for that pass too, so a busy thread can't
+  # burn the token's hourly API budget (the concurrency group folds bursts into one queued run).
+  issues:
+    types: [reopened, closed, edited, labeled, unlabeled, assigned, unassigned]
+  discussion:
+    types: [edited, deleted]   # GitHub has no "closed" discussion event; the 10-minute pass sees closes
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: front-desk
+  cancel-in-progress: false
+
+jobs:
+  desk:
+    # its own board edits and rings are by github-actions, whose events never start workflows: no loops
+    if: github.repository == 'connabyss/bite' && vars.FRONT_DESK_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read        # the scripts, other repos' workflow files
+      issues: write         # the board and the Stranger sweep issue
+      pull-requests: write  # ring on the doorbell pull request
+      discussions: read     # who's waiting in Discussions
+      checks: read          # red checks on open pull requests
+      actions: read         # runs waiting for approval, main's latest runs
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
+    steps:
+      # The bots' own GitHub App, on every repo it's installed in, so the desk can fix what it finds there itself
+      # (today: take a "good first issue" label off a robot failure). Without it, it only reports.
+      - id: app
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-issues: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FIX_TOKEN: ${{ steps.app.outputs.token }}
+          FRONT_DESK_RING: ${{ vars.FRONT_DESK_RING }}  # probation until set to true: logs "would have rung" only
+        run: python3 .github/front_desk.py ${{ github.event.schedule == '5 * * * *' && '--full' || '' }}
+      # Stranger sweep's own off switch stops this re-check too
+      - if: always() && vars.STRANGER_SWEEP_OFF != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/stranger_sweep.py --if-open

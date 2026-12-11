@@ -13,8 +13,9 @@ re-reads, in every public repo CH owns:
 - coverage: a repo that has had a pull request from outside but doesn't run Copy Desk
   (the thank-you workflow's coverage is checked by connabyss/connabyss watchdog.py, welcome_gaps)
 
-What it finds goes in ONE issue in connabyss/bite (title below), edited in place each day and closed when
-everything is clean. It never edits anyone's post: a post a person wrote is theirs to fix.
+What it finds goes in ONE issue in connabyss/bite (title below), edited in place and closed when everything is
+clean. While that issue is open, the Front desk workflow re-runs this every 10 minutes (--if-open), so a fixed post
+clears within minutes instead of waiting a day (CH 12-11: "why should this stay open for a day?"). It never edits anyone's post: a post a person wrote is theirs to fix.
 
     python .github/stranger_sweep.py           # what the workflow runs (needs GITHUB_TOKEN)
     python .github/stranger_sweep.py --dry     # print what it would report, write nothing
@@ -42,7 +43,8 @@ SKIP_REPOS = {"coroner"}  # private and inactive (see copy-desk notes); public c
 
 ROBOTS = {"github-actions[bot]", "night-clerk-bite[bot]", "connabyss-bots[bot]"}
 # robot issues that are logs or games by design, not "something needs fixing"
-LOGS = ("Night shift report", "Fresh Catch", "The Night Ledger", "Hunting a(13)", TITLE)
+LOGS = ("Night shift report", "Fresh Catch", "The Night Ledger", "Hunting a(13)", TITLE,
+        "Front desk: who's waiting on us")
 STALE_HOURS = 24
 
 PINNED = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
@@ -105,7 +107,7 @@ def render(rows, errors=()):
              f"public repos the way a newcomer would and found {len(rows)} thing{'' if len(rows) == 1 else 's'} "
              f"to fix:", ""]
     lines += [f"- [{label}]({url}): {flag}" for label, url, flag in rows]
-    lines += ["", "Fix the post and this list updates on the next daily run, then the issue closes itself. "
+    lines += ["", "Fix the post and this list updates within about 10 minutes, then the issue closes itself. "
               "Source: [.github/stranger_sweep.py](https://github.com/connabyss/bite/blob/main/.github/"
               "stranger_sweep.py)."]
     if errors:
@@ -221,6 +223,10 @@ class Sweep(cd.GitHub):
         self.repo = HOME
         return rows
 
+    def open_report(self):
+        q = f"/repos/{HOME}/issues?state=open&creator=github-actions%5Bbot%5D"
+        return any(i.get("title") == TITLE and MARK in (i.get("body") or "") for i in self.pages(q))
+
     def report(self, rows):
         found = [i for i in self.pages(f"/repos/{HOME}/issues?state=all&creator=github-actions%5Bbot%5D")
                  if i.get("title") == TITLE and not i.get("pull_request") and MARK in (i.get("body") or "")]
@@ -233,7 +239,7 @@ class Sweep(cd.GitHub):
         if not rows:
             if issue and issue["state"] == "open":
                 self.call("POST", f"/repos/{HOME}/issues/{issue['number']}/comments",
-                          {"body": "All clean today: every pinned and welcome post checks out. Closing."})
+                          {"body": "All clean now: every pinned and welcome post checks out. Closing."})
                 self.call("PATCH", f"/repos/{HOME}/issues/{issue['number']}", {"state": "closed"})
             print("all clean")
             return
@@ -255,8 +261,13 @@ class Sweep(cd.GitHub):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dry", action="store_true", help="print the report, write nothing")
+    ap.add_argument("--if-open", action="store_true",
+                    help="only run while the report issue is open (the 10-minute re-check, so a fix clears fast)")
     a = ap.parse_args(argv)
     sw = Sweep(os.environ.get("GITHUB_TOKEN"), HOME)
+    if a.if_open and not sw.open_report():
+        print("report is closed: nothing to re-check")
+        return 0
     rows = sw.sweep()
     if a.dry:
         print(render(rows, sw.errors) if rows else "all clean" if not sw.errors else "\n".join(sw.errors))

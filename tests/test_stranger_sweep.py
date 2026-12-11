@@ -174,3 +174,14 @@ def test_links_inside_the_swept_repo_are_checked():
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_the_ten_minute_recheck_only_runs_while_the_report_is_open(monkeypatch):
+    # CH 12-11: a fixed post shouldn't wait a day to clear. Front desk calls --if-open every 10 minutes; with the
+    # report closed it must not sweep at all (no link checks, no API budget spent).
+    swept = []
+    monkeypatch.setattr(sw.Sweep, "open_report", lambda self: False)
+    monkeypatch.setattr(sw.Sweep, "sweep", lambda self: swept.append(1) or [])
+    assert sw.main(["--if-open", "--dry"]) == 0 and swept == []
+    monkeypatch.setattr(sw.Sweep, "open_report", lambda self: True)
+    assert sw.main(["--if-open", "--dry"]) == 0 and swept == [1]
