@@ -333,7 +333,8 @@ waiting on us gets one short holding reply per kind of wait, so nobody meets sil
 "GitHub waits for a maintainer to approve your first CI run" (a first-time contributor's workflows don't start
 until then; that one goes to CH). `"outside_comments": false` turns both off.
 
-**The 10 PM ping**: once a day on the first pass at or after `ping_hour` (22, PC time), one new comment on
+**The 10 PM ping** (retired 12-11: the robot manager's daily note in `.github/front_desk.py` is the one ping to
+CH now, and `load_config` keeps it off). It was: once a day on the first pass at or after `ping_hour` (22, PC time), one new comment on
 `ping_issue` (default: `night_shift_issue`), posted by the bot and starting with `@owner` so it reaches the owner's
 phone: what needs them first, then merged, fixed, tried and turned down, waiting on contributors, held and in
 progress, every item linked. No news at all, no ping.

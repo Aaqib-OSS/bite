@@ -261,6 +261,19 @@ def test_the_ping_goes_out_once_a_day_at_ping_hour_from_the_bot():
     assert [c[1] for c in gh.calls] == [f"/repos/{REPO}/issues/380/comments"]
 
 
+def test_the_10_pm_ping_is_retired_on_the_pc_the_manager_sends_the_one_note(tmp_path):
+    # CH 12-11 "ok retire ping": two robots pinging him at 10 PM broke the one-ping rule
+    cfg = {**night_clerk.load_config(tmp_path / "none.json"), **CFG, "utc_offset_hours": -5, "ping_hour": 22,
+           "ping_issue": {"repo": REPO, "number": 380}}
+    (tmp_path / "pc.json").write_text(json.dumps({"night_ping": True}), encoding="utf-8")
+    assert night_clerk.load_config(tmp_path / "pc.json")["night_ping"] is False  # an old PC file can't turn it on
+    gh = GH({})
+    ten_pm = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc).timestamp()
+    st = {"sorted": {"board": BOARD}, "events": EVENTS}
+    assert so.ping(cfg, st, ten_pm, print, lambda r: gh, "connabyss", lambda: False) is None
+    assert gh.calls == []
+
+
 def test_no_ping_when_there_is_nothing_at_all_to_say():
     gh = GH({})
     cfg = {**CFG, "utc_offset_hours": -5, "ping_issue": {"repo": REPO, "number": 380}}

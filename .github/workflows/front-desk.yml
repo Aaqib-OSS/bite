@@ -8,7 +8,7 @@ name: Robot manager
 # It only runs main's own copy of the scripts and never checks out or runs anyone's code.
 # Once an hour it also reads every robot post for mistakes (.github/team.py) and adds them to the team log on the
 # `team` branch. Once a day after 10 PM New York time it may send CH one note, only when something is his to do;
-# until the repository variable MANAGER_PING is true that note only shows on the board (practice).
+# setting the repository variable MANAGER_PING to false makes that note only show on the board (practice).
 # Off switch: set the repository variable FRONT_DESK_OFF to true.
 on:
   schedule:
@@ -80,7 +80,7 @@ jobs:
           FIX_TOKEN: ${{ steps.app.outputs.token }}
           NUDGE_TOKEN: ${{ steps.nudge.outputs.token }}
           FRONT_DESK_RING: ${{ vars.FRONT_DESK_RING }}  # probation until set to true: logs "would have rung" only
-          MANAGER_PING: ${{ vars.MANAGER_PING }}  # practice until set to true: tonight's note only shows on the board
+          MANAGER_PING: ${{ vars.MANAGER_PING }}  # live; false = practice: tonight's note only shows on the board
         # the hourly cron or a hand start asks for the full pass; the script also runs one when the last was an hour ago
         run: python3 .github/front_desk.py ${{ (github.event.schedule == '5 * * * *' || (github.event_name == 'workflow_dispatch' && inputs.full)) && '--full' || '' }}
 

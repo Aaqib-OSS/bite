@@ -184,6 +184,7 @@ def load_config(path):
         cfg["jobs"] = jobs
     for job in RETIRED:
         cfg["jobs"][job] = False
+    cfg["night_ping"] = False  # 12-11: the robot manager's daily note is the only ping to CH now
     return cfg
 
 

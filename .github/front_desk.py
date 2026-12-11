@@ -3,8 +3,9 @@ stranger waiting on us would, and once an hour read every robot post from the la
 AI, no key, $0 (Actions minutes are free on public repos).
 
 It is the only robot meant to notify CH: at most once a day, after 10 PM New York time, and only when something on
-the board is his to do. A night with nothing for him sends nothing. Until the repository variable MANAGER_PING is
-true it practices: the note is written into the board under "Tonight's note" and nobody is notified.
+the board is his to do. A night with nothing for him sends nothing. Live since CH's "go live" (12-11). Setting the
+repository variable MANAGER_PING to false puts it back to practice: the note is written into the board under
+"Tonight's note" and nobody is notified.
 
 Every hour it also checks each robot post with the shared rules in team.py (blank posts, cut-off sentences, empty
 fields, raw labels, in-house words, repeats, more than team.BUDGET robot comments on a stranger's pull request) and
@@ -57,6 +58,21 @@ spec.loader.exec_module(cd)
 _spec = importlib.util.spec_from_file_location("team", HERE / "team.py")
 team = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(team)
+
+
+def _night_sort():
+    """Night Clerk's pull request rules (bot/night_sort.py), so the note and Night Clerk agree on what is CH's."""
+    sys.path.insert(0, str(HERE.parent / "bot"))
+    try:
+        got = importlib.util.spec_from_file_location("night_sort", HERE.parent / "bot" / "night_sort.py")
+        mod = importlib.util.module_from_spec(got)
+        got.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.path.pop(0)
+
+
+ns = _night_sort()
 
 OWNER = "connabyss"
 HOME = "connabyss/bite"
@@ -315,7 +331,7 @@ def ch_load(asks):
         by[robot] = by.get(robot, 0) + 1
     who = ", ".join(f"{r} {n}" for r, n in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))
     return (f"Robots that pinged or assigned CH in the last day: {len(asks)} ({who}). The goal is just the one "
-            "daily night shift ping.")
+            "daily note from this board.")
 
 
 def plural(verb_phrase, n):
@@ -619,12 +635,37 @@ class Desk(cd.GitHub):
                 bad = sorted({c["name"] for c in runs.get("check_runs") or [] if c.get("conclusion") in BAD_CI})
                 waiting = (self.call("GET", f"/repos/{repo}/actions/runs?head_sha={sha}&status=action_required")
                            or {}).get("total_count", 0)
-                return bad, waiting, (pr.get("user") or {}).get("login")
+                return bad, waiting, (pr.get("user") or {}).get("login"), held(pr)
+
+            def held(pr):
+                """Why only CH can OK this pull request, the same rules Night Clerk holds it by; "" when not."""
+                if pr.get("draft"):
+                    return ""
+                labels = sorted({x.get("name", "").lower() for x in pr.get("labels") or []} & ns.HOLD_LABELS)
+                if labels:
+                    return f"is labeled {labels[0]!r}"
+                outside = is_outside((pr.get("user") or {}).get("login"))
+                if outside and repo in ns.SITE_REPOS:
+                    return "is on the website repo, where a merge goes live"
+                try:
+                    files = self.pages(f"/repos/{repo}/pulls/{n}/files", cap=30)
+                except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+                    self.errors.append(f"{name} PR {n} files: {e!r}")  # the checks above still count
+                    return ""
+                # a version bump is CH's whoever wrote it, even when a robot file comes first in the diff
+                why = ns.ch_files(files) if outside else ns.ch_files(
+                    [f for f in files if f.get("filename", "").rsplit("/", 1)[-1] in ns.VERSION_FILES])
+                # a file name is the contributor's text: never a link or a mention in our post
+                return re.sub(r"[\[\]()<>@`*_|]", "", why)
             got = self.safely(f"{name} PR {n} checks", look, None)
             if not got:
                 continue
-            bad, waiting, author = got
+            bad, waiting, author, hold = got
             label, url = f"{name} PR {n}", item["html_url"]
+            if hold:
+                rows.append((label, url, f"{author}'s pull request {hold}"
+                             + (", so it waits for CH's OK" if hold.startswith("is labeled") else "")
+                             + ". Owner: CH (only he can OK it)"))
             if waiting:
                 rows.append((label, url, f"{author}'s checks are waiting for a maintainer to approve the run "
                              "(Actions tab: Approve and run). Owner: CH (only a maintainer can approve it)"))
@@ -734,6 +775,7 @@ class Desk(cd.GitHub):
         client with issue write on that repo) is given. Fixed ones go in self.fixed instead of the rows."""
         rows = []
         day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        six_ago = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
         for i in self.search(f"user:{OWNER} is:issue is:open archived:false"):
             repo = i["repository_url"].split("/repos/", 1)[1]
             label = f"{repo.split('/')[1]} issue {i['number']}"
@@ -745,6 +787,13 @@ class Desk(cd.GitHub):
             if OWNER in [a.get("login") for a in i.get("assignees") or []] and WHY_CH.search(i.get("body") or ""):
                 rows.append((label, i["html_url"], f"\"{i['title'][:60]}\" is assigned to CH and says only he can "
                              "do it. Owner: CH"))
+            elif (i.get("user") or {}).get("login") in ROBOTS and i.get("created_at", "") <= six_ago \
+                    and ns.sort_issue(repo, i, {})[0] == "ch":  # what Night Clerk's 10 PM ping used to bring him
+                why = ns.sort_issue(repo, i, {})[1]
+                why = {"labeled for you": "is labeled for CH",
+                       "site repo (a fix there deploys)": "is on the website repo, where a fix goes live"}.get(why, why)
+                rows.append((label, i["html_url"], f"robot issue \"{i['title'][:60]}\" has waited over 6 hours and "
+                             f"{why}, so only CH can decide it. Owner: CH"))
             for flag in robot_issue_flags(i):
                 if flag.startswith("is offered to strangers") and fixer:
                     names = [lb["name"] for lb in i.get("labels") or [] if lb["name"].lower() in STARTER_LABELS]
@@ -1001,7 +1050,7 @@ def main(argv=None):
 
     run(Desk(own), a.full, a.dry, fixer=cd.GitHub(fix, HOME) if fix else None,
         ring_on=os.environ.get("FRONT_DESK_RING") == "true", nudge=nudge,
-        ping_on=os.environ.get("MANAGER_PING") == "true", preview=a.note)
+        ping_on=os.environ.get("MANAGER_PING", "").strip().lower() != "false", preview=a.note)  # live (CH 12-11)
     return 0
 
 

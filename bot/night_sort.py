@@ -948,7 +948,11 @@ def ping_body(owner, when, board, events, issue_board=(), unread=(), now=0, aler
 
 
 def ping(cfg, st, now, log, gh_for, owner, stopped):
-    """Post the day's ping once, on the first pass at or after ping_hour. Skipped when there's nothing to say."""
+    """Post the day's ping once, on the first pass at or after ping_hour. Skipped when there's nothing to say.
+    RETIRED 12-11 (CH: "ok retire ping"): the robot manager's daily note (bite .github/front_desk.py) is the one
+    robot ping now, so night_clerk.load_config sets night_ping to False."""
+    if cfg.get("night_ping") is False:
+        return None
     where = cfg.get("ping_issue") or cfg.get("night_shift_issue") or {}
     repo, number = str(where.get("repo", "")).lower(), int(where.get("number") or 0)
     t = local(now, cfg)

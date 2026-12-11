@@ -3,6 +3,7 @@
 import base64
 import importlib.util
 import json
+import re
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -382,3 +383,120 @@ def test_a_failed_read_on_a_quiet_night_is_read_again_not_called_quiet():
 def test_the_stranger_sweep_finds_the_renamed_board():
     sweep = load("stranger_sweep")
     assert fd.TITLE in sweep.BOARD_TITLES and fd.OLD_TITLES <= sweep.BOARD_TITLES
+
+
+def test_the_note_is_live_unless_manager_ping_says_false(monkeypatch):
+    # CH 12-11 "go live": the note goes out by default; MANAGER_PING=false is the way back to practice
+    got = []
+    monkeypatch.setattr(fd, "run", lambda *a, **k: got.append(k["ping_on"]))
+    for value, live in ((None, True), ("", True), ("true", True), ("false", False), (" False ", False)):
+        if value is None:
+            monkeypatch.delenv("MANAGER_PING", raising=False)
+        else:
+            monkeypatch.setenv("MANAGER_PING", value)
+        fd.main([])
+        assert got[-1] is live, value
+
+
+def test_the_boards_own_words_pass_the_post_check():
+    # 12-11 live read: the board's last line still said "night shift ping", one of our in-house words
+    line = fd.ch_load([("night-clerk-bite[bot]", "u")] * 2)
+    assert team.jargon(line) == [] and "daily note" in line
+
+
+def test_pull_requests_held_for_chs_ok_reach_the_note():
+    # coordinator 12-11: one robot pings CH, so the note must also carry what Night Clerk's 10 PM ping held for him
+    prs = {5: ("newcomer", [{"filename": ".github/workflows/x.yml"}], []),  # a newcomer's change to the robots
+           6: ("connabyss", [{"filename": ".github/workflows/x.yml"}], []),  # ours: check-in merges it
+           7: ("connabyss", [{"filename": "pyproject.toml", "patch": '-version = "1.0.13"\n+version = "1.0.14"'}], []),
+           8: ("newcomer", [{"filename": "README.md"}], [{"name": "do not merge"}]),
+           9: ("newcomer", [{"filename": "README.md"}], []),
+           10: ("connabyss", [{"filename": ".github/x.yml"},  # ours, but a release: the version still counts
+                              {"filename": "pyproject.toml", "patch": '+version = "2.0.0"'}], []),
+           11: ("newcomer", [{"filename": ".github/[click](https://x.test)@someone.yml"}], [])}
+
+    class Fake(fd.Desk):
+        def search(self, q):
+            return [{"number": n, "html_url": f"https://github.com/connabyss/bite/pull/{n}",
+                     "repository_url": "https://api.github.com/repos/connabyss/bite"} for n in prs]
+
+        def call(self, method, path, body=None):
+            n = int(re.search(r"/pulls/(\d+)", path).group(1)) if "/pulls/" in path else 0
+            if path.endswith(f"/pulls/{n}"):
+                who, _files, labels = prs[n]
+                return {"head": {"sha": f"s{n}"}, "user": {"login": who}, "labels": labels, "draft": False}
+            if "/check-runs" in path:
+                return {"check_runs": []}
+            return {"total_count": 0}
+
+        def pages(self, path, cap=5, strict=False):
+            return prs[int(re.search(r"/pulls/(\d+)/files", path).group(1))][1]
+
+    rows = Fake(None).pr_ci(NOW)
+    held = {r[0] for r in rows if r[2].endswith("Owner: CH (only he can OK it)")}
+    assert held == {"bite PR 5", "bite PR 7", "bite PR 8", "bite PR 10", "bite PR 11"}
+    eleven = next(r[2] for r in rows if r[0] == "bite PR 11")
+    assert "@" not in eleven.replace("Owner", "") and "](" not in eleven  # a file name is never a link or a mention
+    note = fd.daily_note({"ci": rows}, "board")
+    assert "bite PR 5" in note and "bite PR 6" not in note and "bite PR 9" not in note
+    assert team.lint(BOT, note) == []
+
+
+def test_a_failed_file_read_keeps_the_checks_already_read():
+    # CodeRabbit on bite 426: the new file lookup must not drop a CI approval it already found
+    class Fake(fd.Desk):
+        def search(self, q):
+            return [{"number": 5, "html_url": "https://github.com/connabyss/bite/pull/5",
+                     "repository_url": "https://api.github.com/repos/connabyss/bite"}]
+
+        def call(self, method, path, body=None):
+            if path.endswith("/pulls/5"):
+                return {"head": {"sha": "s"}, "user": {"login": "newcomer"}, "labels": []}
+            if "/check-runs" in path:
+                return {"check_runs": []}
+            return {"total_count": 1}
+
+        def pages(self, path, cap=5, strict=False):
+            raise urllib.error.URLError("down")
+
+    desk = Fake(None)
+    rows = desk.pr_ci(NOW)
+    assert [r[0] for r in rows] == ["bite PR 5"] and "approve the run" in rows[0][2]
+    assert desk.errors and "files" in desk.errors[0]
+
+
+def test_a_robot_issue_only_ch_can_decide_reaches_the_note_after_6_hours():
+    # CodeRabbit on bite 426: Night Clerk's retired ping also brought old robot issues about deploys or secrets
+    def issue(n, title, hours):
+        return {"number": n, "title": title, "html_url": f"https://github.com/connabyss/bite/issues/{n}",
+                "repository_url": "https://api.github.com/repos/connabyss/bite", "user": {"login": BOT},
+                "assignees": [], "labels": [], "body": "",
+                "created_at": team.stamp(datetime.now(timezone.utc) - timedelta(hours=hours))}
+
+    class Fake(fd.Desk):
+        def search(self, q):
+            return [issue(1, "Deploy needs permission", 7), issue(2, "Deploy needs permission", 2),
+                    issue(3, "Fix the flaky test", 30)]
+
+    note = fd.daily_note({"robots": Fake(None).robot_issues()}, "board")
+    assert "bite issue 1" in note and "bite issue 2" not in note and "bite issue 3" not in note
+    assert team.lint(BOT, note) == []
+
+
+def test_a_newcomers_website_pull_request_is_chs():
+    # the website goes live on merge, so Night Clerk always held a stranger's site PR for CH
+    class Fake(fd.Desk):
+        def search(self, q):
+            return [{"number": 50, "html_url": "https://github.com/connabyss/connabyss.github.io/pull/50",
+                     "repository_url": "https://api.github.com/repos/connabyss/connabyss.github.io"}]
+
+        def call(self, method, path, body=None):
+            if path.endswith("/pulls/50"):
+                return {"head": {"sha": "s"}, "user": {"login": "newcomer"}, "labels": []}
+            return {"check_runs": []} if "/check-runs" in path else {"total_count": 0}
+
+        def pages(self, path, cap=5, strict=False):
+            return [{"filename": "index.html"}]
+
+    rows = Fake(None).pr_ci(NOW)
+    assert rows and "website repo" in rows[0][2] and rows[0][2].endswith("Owner: CH (only he can OK it)")
