@@ -3,7 +3,7 @@ name: Stranger sweep
 # Once a day, read every pinned issue, pinned Discussion and welcome Discussion in CH's public repos the way a
 # newcomer would (.github/stranger_sweep.py): starters that got closed or assigned, dead links, claude.ai links a
 # stranger can't open, and repos with outside pull requests that don't run Copy Desk. What it finds goes in one
-# issue here, edited in place and closed when clean. It never edits anyone's post. Plain code, no AI, no key.
+# folded comment under the Front desk board, edited in place, "all clean" when clean. It never edits anyone's post. Plain code, no AI, no key.
 # Off switch: set the repository variable STRANGER_SWEEP_OFF to true.
 on:
   schedule:

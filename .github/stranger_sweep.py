@@ -13,8 +13,9 @@ re-reads, in every public repo CH owns:
 - coverage: a repo that has had a pull request from outside but doesn't run Copy Desk
   (the thank-you workflow's coverage is checked by connabyss/connabyss watchdog.py, welcome_gaps)
 
-What it finds goes in ONE issue in connabyss/bite (title below), edited in place and closed when everything is
-clean. While that issue is open, the Front desk workflow re-runs this every 10 minutes (--if-open), so a fixed post
+What it finds goes in ONE folded comment under the Front desk board (connabyss/bite, BOARD_TITLE below), edited in
+place, and it says "all clean" when everything is (fluff audit 12-11: one board, not a second daily issue). While
+it lists something, the Front desk workflow re-runs this every 10 minutes (--if-open), so a fixed post
 clears within minutes instead of waiting a day (CH 12-11: "why should this stay open for a day?"). It never edits anyone's post: a post a person wrote is theirs to fix.
 
     python .github/stranger_sweep.py           # what the workflow runs (needs GITHUB_TOKEN)
@@ -37,7 +38,9 @@ spec.loader.exec_module(cd)
 
 OWNER = "connabyss"
 HOME = "connabyss/bite"
-TITLE = "Stranger sweep: what a newcomer would trip on"
+TITLE = "Stranger sweep: what a newcomer would trip on"  # its old daily issue, now retired (see report())
+BOARD_TITLE = "Front desk: who's waiting on us"  # front_desk.py's board: the sweep is a folded comment under it
+BOARD_MARK = "<!-- front-desk -->"
 MARK = "<!-- stranger-sweep -->"
 SKIP_REPOS = {"coroner"}  # private and inactive (see copy-desk notes); public check below skips private anyway
 
@@ -102,18 +105,24 @@ def runs_copy_desk(workflows):
     return any("copy-desk" in name or "copy-desk.yml" in (text or "") for name, text in workflows.items())
 
 
+CLEAN = "**Stranger sweep:** all clean. Every pinned and welcome post reads fine to a newcomer."
+
+
 def render(rows, errors=()):
-    lines = [MARK, f"**Stranger sweep** (plain code, no AI) read every pinned post and welcome post in CH's "
-             f"public repos the way a newcomer would and found {len(rows)} thing{'' if len(rows) == 1 else 's'} "
-             f"to fix:", ""]
+    """The sweep's section of the Front desk board: one comment under it, folded (fluff audit 12-11: one board,
+    not a second daily issue)."""
+    lines = [MARK, f"<details><summary><b>Stranger sweep:</b> {len(rows)} thing{'' if len(rows) == 1 else 's'} "
+             f"a newcomer would trip on</summary>", "",
+             "Plain code, no AI: it reads every pinned post and welcome post in CH's public repos the way a "
+             "newcomer would.", ""]
     lines += [f"- [{label}]({url}): {flag}" for label, url, flag in rows]
-    lines += ["", "Fix the post and this list updates within about 10 minutes, then the issue closes itself. "
+    lines += ["", "Fix the post and this list updates within about 10 minutes, then it says all clean. "
               "Source: [.github/stranger_sweep.py](https://github.com/connabyss/bite/blob/main/.github/"
               "stranger_sweep.py)."]
-    if errors:
-        lines += ["", f"<sub>This run couldn't read everything ({len(errors)} read{'' if len(errors) == 1 else 's'} "
-                  "failed; see the workflow log), so the list may be short.</sub>"]
-    return "\n".join(lines)
+    if errors:  # a plain line, not <sub>: GitHub's sub overprints itself when it wraps on a phone
+        lines += ["", f"This run couldn't read everything ({len(errors)} read{'' if len(errors) == 1 else 's'} "
+                  "failed; see the workflow log), so the list may be short."]
+    return "\n".join(lines + ["", "</details>"])
 
 
 class Incomplete(Exception):
@@ -223,39 +232,60 @@ class Sweep(cd.GitHub):
         self.repo = HOME
         return rows
 
+    def board(self):
+        """The Front desk board issue (front_desk.py keeps it, closed, as the one place CH looks)."""
+        found = [i for i in self.pages(f"/repos/{HOME}/issues?state=all&creator=github-actions%5Bbot%5D")
+                 if i.get("title") == BOARD_TITLE and not i.get("pull_request") and BOARD_MARK in (i.get("body") or "")]
+        return min(found, key=lambda i: i["number"]) if found else None
+
+    def section(self, board):
+        """Our one comment under the board, or None."""
+        mine = [c for c in self.pages(f"/repos/{HOME}/issues/{board['number']}/comments")
+                if (c.get("user") or {}).get("login") == "github-actions[bot]" and MARK in (c.get("body") or "")]
+        return mine[0] if mine else None
+
     def open_report(self):
-        q = f"/repos/{HOME}/issues?state=open&creator=github-actions%5Bbot%5D"
-        return any(i.get("title") == TITLE and MARK in (i.get("body") or "") for i in self.pages(q))
+        board = self.board()
+        got = self.section(board) if board else None
+        return bool(got) and CLEAN not in (got.get("body") or "")
+
+    def retire_old_issue(self, board):
+        """The sweep used to open its own daily issue: close any still open, pointing at the board."""
+        for i in self.pages(f"/repos/{HOME}/issues?state=open&creator=github-actions%5Bbot%5D"):
+            if i.get("title") == TITLE and not i.get("pull_request") and MARK in (i.get("body") or ""):
+                self.call("POST", f"/repos/{HOME}/issues/{i['number']}/comments",
+                          {"body": f"The stranger sweep now lives on the [Front desk board]({board['html_url']}), "
+                                   "folded under it, so there's one place to look. Closing this one."})
+                self.call("PATCH", f"/repos/{HOME}/issues/{i['number']}", {"state": "closed"})
 
     def report(self, rows):
-        found = [i for i in self.pages(f"/repos/{HOME}/issues?state=all&creator=github-actions%5Bbot%5D")
-                 if i.get("title") == TITLE and not i.get("pull_request") and MARK in (i.get("body") or "")]
-        issue = min(found, key=lambda i: i["number"]) if found else None
         if self.errors:
             print("couldn't read everything:\n" + "\n".join(self.errors))
+        board = self.board()
+        if not board:
+            print("no Front desk board yet: front_desk.py makes it; trying again next run")
+            return
+        mine = self.section(board)
         if not rows and self.errors:
-            print("nothing found, but the read wasn't complete: leaving the report as it is")
+            print("nothing found, but the read wasn't complete: leaving the section as it is")
             return
-        if not rows:
-            if issue and issue["state"] == "open":
-                self.call("POST", f"/repos/{HOME}/issues/{issue['number']}/comments",
-                          {"body": "All clean now: every pinned and welcome post checks out. Closing."})
-                self.call("PATCH", f"/repos/{HOME}/issues/{issue['number']}", {"state": "closed"})
-            print("all clean")
-            return
-        if issue and self.failed:  # a repo we couldn't finish keeps what the last full read found there
+        if mine and self.failed:  # a repo we couldn't finish keeps what the last full read found there
             have = {f"- [{label}]({url}): {flag}" for label, url, flag in rows}
-            for ln in (issue.get("body") or "").split("\n"):
+            for ln in (mine.get("body") or "").split("\n"):
                 m = re.match(r"- \[([^:\]]+): ([^\]]*)\]\(([^)]*)\): (.*)$", ln)
                 if m and m.group(1) in self.failed and ln not in have:
                     rows.append((f"{m.group(1)}: {m.group(2)}", m.group(3), m.group(4)))
-        body = render(rows, self.errors)
-        if issue:
-            if issue.get("body") != body or issue["state"] != "open":
-                self.call("PATCH", f"/repos/{HOME}/issues/{issue['number']}", {"body": body, "state": "open"})
+        body = render(rows, self.errors) if rows else f"{MARK}\n{CLEAN}"
+        if mine:
+            if mine.get("body") != body:
+                self.call("PATCH", f"/repos/{HOME}/issues/comments/{mine['id']}", {"body": body})
         else:
-            self.call("POST", f"/repos/{HOME}/issues", {"title": TITLE, "body": body})
+            self.call("POST", f"/repos/{HOME}/issues/{board['number']}/comments", {"body": body})
         print(body)
+        try:  # only once the board holds the report; a failed close never blocks it, and the next run tries again
+            self.retire_old_issue(board)
+        except Exception as e:  # noqa: BLE001
+            print(f"::warning::couldn't close the old stranger sweep issue: {e}")
 
 
 def main(argv=None):

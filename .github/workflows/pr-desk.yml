@@ -1,0 +1,43 @@
+name: pr-desk
+
+# One friendly note on a pull request whose title isn't a Conventional Commit or whose "How you checked it" is empty
+# (it turns into a check mark once fixed), and auto-claim: a pull request that fixes a starter issue marks it
+# "Taken" there, and frees it again if the pull request closes unmerged. Never fails, never blocks. Fixed text, no
+# AI: .github/pr_desk.py. Off: repository variable PR_DESK_OFF set to true.
+#
+# A sweep, like welcome.yml: no pull_request_target (GitHub blocks it on public repos from December 2, 2026). It runs
+# when a pull request's codeql run starts (every push to one), on every push to main, and every hour as a backstop.
+# It only runs main's own copy of the script and never checks out or runs anyone's code.
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [codeql]
+    types: [requested]
+    branches-ignore: ["dependabot/**"]
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pr-desk
+  cancel-in-progress: false
+
+jobs:
+  desk:
+    if: github.repository_owner == 'connabyss'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # the claim notes on starter issues, and assigning the person fixing one
+      pull-requests: write  # the one friendly note on a pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR_DESK_OFF: ${{ vars.PR_DESK_OFF }}
+        run: python3 .github/pr_desk.py

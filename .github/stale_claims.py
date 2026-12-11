@@ -8,6 +8,7 @@ Local dry run: GITHUB_REPOSITORY=connabyss/<repo> python .github/stale_claims.py
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -51,12 +52,17 @@ def decide(events, who, now):
     if not assigned:
         return None, 0, ""
     since = max(assigned)
+    # The PR desk (.github/pr_desk.py) assigns them after their pull request is opened, and says so in a note of
+    # its own: that pull request is their claim, however old (CodeRabbit on trawl PR 169).
+    desk = {int(m) for c in comments if (c.get("user") or c.get("actor") or {}).get("login") == BOT
+            for m in re.findall(r"<!-- pr-desk:claim:(\d+) -->", c.get("body") or "")}
     # A pull request by them that mentions this issue and was opened since this claim counts, open or merged.
     for e in events:
         src = (e.get("source") or {}).get("issue") or {}
         pr = src.get("pull_request") or {}
         if (e.get("event") == "cross-referenced" and src.get("pull_request")
-                and parse(src.get("created_at") or "1970-01-01T00:00:00Z") >= since
+                and (parse(src.get("created_at") or "1970-01-01T00:00:00Z") >= since
+                     or (src.get("number") in desk and src.get("state") == "open"))
                 and (src.get("user") or {}).get("login") == who
                 and (src.get("state") == "open" or pr.get("merged_at"))):
             return None, 0, ""

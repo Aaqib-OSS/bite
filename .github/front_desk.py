@@ -23,7 +23,7 @@ request open, or the repository variable FRONT_DESK_RING not set to true = log o
 updates and the run log says "would have rung", nobody is woken. It never pings CH and never posts
 anywhere else.
 
-The daily stranger sweep (stranger_sweep.py) keeps the slow checks: pinned and welcome posts, unowned robot
+The daily stranger sweep (stranger_sweep.py) keeps the slow checks, in one folded comment under this board: pinned and welcome posts, unowned robot
 reports, repos missing standard bots.
 
     python .github/front_desk.py            # fast pass (waiting + PR checks), what the 10-minute cron runs

@@ -61,7 +61,7 @@ Claude login) and stops at `--budget`.
 - `ask.py`: `bite ask "..."` finds the commits a question means and runs the free check on them.
 - `action.yml`, `open_pr.py`, `publish_badge.py`: the GitHub Action, which runs the free check on a pull request,
   comments, and can open a pull request with the tests Bite wrote or publish a score badge.
-- `bot/`: the repo's own helpers (welcome, PR checklist, self-check, Night Clerk). They are not shipped on PyPI.
+- `bot/`: the repo's own helpers (welcome, self-check, Night Clerk). They are not shipped on PyPI.
 
 ## Tests
 

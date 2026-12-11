@@ -489,6 +489,21 @@ def test_a_coderabbit_review_of_an_older_commit_does_not_count_and_it_asks_once_
     assert len([c for c in gh.calls if c[0] == "POST"]) == 1
 
 
+def test_a_spent_coderabbit_ask_is_taken_down_and_a_waiting_one_stays():
+    bot = {"login": "night-clerk-bite[bot]"}
+    head = {"id": 11, "user": bot, "body": f"@coderabbitai review\n\n<!-- night-shift:review {SHA} -->"}
+    old = {"id": 12, "user": bot, "body": "@coderabbitai review\n\n<!-- night-shift:review " + "c" * 40 + " -->"}
+    pasted = {"id": 13, "user": {"login": "someone"}, "body": "<!-- night-shift:review " + "c" * 40 + " -->"}
+    gh = GH({1: pr(1)}, comments={1: [head, old, pasted]})
+    sort_pass(gh)  # CodeRabbit reviewed the head: both of our asks are spent, a stranger's comment is never touched
+    deleted = sorted(c[1] for c in gh.calls if c[0] == "DELETE")
+    assert deleted == [f"/repos/{REPO}/issues/comments/11", f"/repos/{REPO}/issues/comments/12"]
+    gh = GH({1: pr(1)}, comments={1: [head, old]})
+    gh.reviewed = "c" * 40  # the head isn't reviewed yet: its ask stays, the older one goes
+    st, _, _ = sort_pass(gh)
+    assert [c[1] for c in gh.calls if c[0] == "DELETE"] == [f"/repos/{REPO}/issues/comments/12"]
+
+
 def test_a_fixer_that_does_nothing_does_not_block_the_next_fix_in_the_repo():
     gh = GH({1: pr(1), 2: pr(2)})
     gh.get = lambda path, old=gh.get: {"behind_by": 1} if "/compare/" in path else old(path)

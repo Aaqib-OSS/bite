@@ -1308,7 +1308,9 @@ def run_night_shift(cfg, state, now, log, tokens, make=None, brain=None):
             gh = make(cfg, repo, night_shift.PERMISSIONS)
             gh.extra_rules = (("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/merge"),
                               ("PUT", r"/repos/[^/]+/[^/]+/pulls/\d+/update-branch"),  # night_fix.py: behind main
-                              ("PUT", r"/repos/[^/]+/[^/]+/contents/.+"))  # night_suggest.py: CodeRabbit's suggestions
+                              ("PUT", r"/repos/[^/]+/[^/]+/contents/.+"),  # night_suggest.py: CodeRabbit's suggestions
+                              # night_sort.tidy_review_asks: take down its own spent "@coderabbitai review" asks
+                              ("DELETE", r"/repos/[^/]+/[^/]+/issues/comments/\d+"))
             return gh
         return cached(tokens, ("night_shift", repo), fresh)
 

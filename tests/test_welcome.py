@@ -15,7 +15,8 @@ FLOW_PATH = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "
 FLOW = FLOW_PATH.read_text(encoding="utf-8")
 TRIGGERS = FLOW.split("\non:\n", 1)[1].split("\n\n", 1)[0]  # the `on:` block, up to the first blank line
 ISSUE_JOB = FLOW.split("  first-issue:\n", 1)[1].split("\n  pull-requests:\n", 1)[0]
-PR_SCRIPT = textwrap.dedent(FLOW.split("  pull-requests:\n", 1)[1].split("- run: |\n", 1)[1])
+PR_SCRIPT = textwrap.dedent(FLOW.split("  pull-requests:\n", 1)[1].split("- run: |\n", 1)[1]
+                            .split("\n      # A hand-started run also", 1)[0])
 
 
 def test_it_never_runs_code_and_no_longer_needs_pull_request_target():
@@ -66,7 +67,7 @@ def test_the_owner_and_bots_are_never_welcomed_on_issues():
 def test_pull_request_checks_never_overlap_and_read_every_page():
     pr_job = FLOW.split("  pull-requests:\n", 1)[1]
     assert "group: welcome-pull-requests" in pr_job and "cancel-in-progress: false" in pr_job
-    assert pr_job.count("gh api --paginate") == 5  # the PR list, each PR's comments, a merged PR's files, reviews, open PRs naming a starter
+    assert pr_job.count("gh api --paginate") == 6  # the PR list, each PR's comments, a merged PR's files, reviews, open PRs naming a starter, the hello to edit
 
 
 def test_an_owner_comment_after_the_merge_counts_as_the_thank_you():
@@ -80,6 +81,9 @@ args="$*"
 case "$args" in
   *"pulls?state=all"*) printf '%s' "$FAKE_PULLS" ;;
   *"issues/8/comments?per_page"*) echo '<!-- welcome:first-pr -->' ;;
+  *"issues/21/comments?per_page"*".id"*) echo 4242 ;;
+  *"issues/21/comments?per_page"*) echo 'Hi @pia <!-- welcome:first-pr -->' ;;
+  *"-X PATCH"*) printf '%s\n===\n' "$args" >> "$FAKE_LOG" ;;
   *"issues/9/comments?per_page"*) echo '<!-- welcome:merged -->' ;;
   *"issues/13/comments?per_page"*) echo "Hi @hal, thanks for your first pull request to Bite! 🎉" ;;
   *"issues/14/comments?per_page"*) echo "Merged! Thank you, @ivy 🙌" ;;
@@ -126,14 +130,22 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
              + "19\tned\tUser\topen\t-" + t
              # merged weeks ago and never thanked, but just got a comment so it's "recently updated": a thank-you
              # now would land weeks late, so nothing
-             + "20\tola\tUser\tclosed\t2026-11-10T01:00:00Z" + t)
+             + "20\tola\tUser\tclosed\t2026-11-10T01:00:00Z" + t
+             # merged after a hello: the hello itself becomes the thank-you, so it's one robot comment, not two
+             + "21\tpia\tUser\tclosed\t2026-12-02T01:00:00Z" + t)
     env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", REPO="connabyss/bite",
                OWNER_LOGIN="connabyss", EASY="E", GUIDE="G", DISCUSS="D", AUTO="auto", ASK="what brought you here?", ASK_MARK="<!-- welcome:asked-door -->", NAME="Bite",
                RELEASE_NOTE="Next release.", PLAYGROUND="^playground/", PLAY_URL="P", TREE="T", SINCE="2026-12-01T12:00:00Z",
                FAKE_PULLS=pulls, FAKE_LOG=str(log))
     subprocess.run(["bash", "-c", PR_SCRIPT], env=env, check=True, capture_output=True, text=True)
     posts = log.read_text(encoding="utf-8").split("===\n")[:-1]
-    assert len(posts) == 3
+    assert len(posts) == 4
+    edit = [p for p in posts if "-X PATCH" in p]
+    assert len(edit) == 1 and "repos/connabyss/bite/issues/comments/4242" in edit[0]
+    assert "Thanks @pia." in edit[0] and "<!-- welcome:merged -->" in edit[0]
+    assert "<!-- welcome:first-pr -->" in edit[0] and "<!-- welcome:asked-door -->" in edit[0]  # marks kept
+    assert not any("issues/21/comments -f" in p for p in posts)
+    posts = [p for p in posts if "-X PATCH" not in p]
     assert "issues/5/comments" in posts[0] and "first pull request to Bite" in posts[0]
     assert "<!-- welcome:first-pr -->" in posts[0]
     # one optional question for first-timers, marked so the Insights run in connabyss/connabyss finds the answer
@@ -141,12 +153,12 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
     assert "asked-door" not in posts[1]  # never on a thank-you
     assert "issues/6/comments" in posts[1] and "<!-- welcome:merged -->" in posts[1]
     # CH 12-10: dry, specific, then "Thanks @them" (thank-you-comment-voice), with a link to try it. CH 12-11
-    # (connabyss PR 88): never splice the title into our sentence; with no description, name the main file
-    assert ("Merged, your 3rd across these repos. Thanks @bob.\n\nIt changes `armstrong.trawl`.\n\n"
+    # (connabyss PR 88): never splice the title into our sentence; (PF PR 189) it goes on its own line instead
+    assert ("Merged, your 3rd across these repos. Thanks @bob.\n\nWhat landed: armstrong numbers.\n\n"
             "Closes #84, #90. [Try it in the playground](P). Next release.") in posts[1]
-    assert "Armstrong numbers" not in posts[1] and "made it in" not in posts[1]
+    assert "made it in" not in posts[1] and "docs(examples)" not in posts[1]
     assert "issues/16/comments" in posts[2]
-    assert ("Merged, your first one. Clean work. Thanks @kim.\n\nIt changes `README.md`.\n\n"
+    assert ("Merged, your first one. Clean work. Thanks @kim.\n\nWhat landed: Typo in the README.\n\n"
             "It's in [README.md](T/blob/main/README.md) now. Next release.") in posts[2]
     assert "Closes" not in posts[2]
     # a first merge is a milestone: it points at the gene it earned in the profile art and the Machine Room
@@ -254,43 +266,63 @@ def test_a_starter_title_cannot_add_links_or_mentions(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
-def test_the_thank_you_quotes_their_own_first_sentence_and_knows_a_regular(tmp_path):
+def test_the_thank_you_names_what_landed_never_a_quote_and_knows_a_regular(tmp_path):
     # CH 12-11 on connabyss PR 88: the title pasted mid-sentence read as word salad ("A run GitHub never gave a
     # machine is not a broken robot made it in"), and "one more contributor" was wrong for someone who'd already
-    # been helping for days. Now their description's first real sentence is quoted on its own line (template
-    # headings, "Fixes #N" and checklists skipped), and a first merge after lots of other help says so.
+    # been helping for days. Then (PF PR 189) a quote of the description's first sentence quoted the OLD problem
+    # as if it were the change. Now: their title, cleaned, on its own line, and never a word of the description.
     body = ("<!-- template -->\n## What this changes\n\nFixes #52.\n\nWhen a run never got a runner, the room "
             "keeps the robot running. If a job failed, it's still broken.\n\n- [x] tests pass\n")
     out = thank(tmp_path, "fix(room): a run GitHub never gave a machine is not a broken robot", 0, "", body, talk=2)
     assert out.startswith("Merged, your first code merge here after a bunch of great issues and comments. "
-                          "Thanks @amy.\n\n> When a run never got a runner, the room keeps the robot running.\n")
-    assert "broken robot" not in out and "made it in" not in out and "If a job failed" not in out
+                          "Thanks @amy.\n\nWhat landed: a run GitHub never gave a machine is not a broken robot.\n")
+    assert "made it in" not in out and "When a run" not in out and "fix(room)" not in out and "> " not in out
     assert "Merged, your first one. Clean work." in thank(tmp_path, "fix: x", 0, "", body, talk=0)
-    # a mention in their description can't ping anyone from our comment
-    assert "@\u200bbob" in thank(tmp_path, "fix: x", 0, "", "Thanks to @bob for the idea here.")
+    # a mention in their title can't ping anyone from our comment
+    assert "@\u200bbob" in thank(tmp_path, "fix: credit @bob's idea", 0, "")
 
 
-def quote(body, files=""):
-    """Run the workflow's own "what changed" snippet on a PR description."""
+def landed(title, files=""):
+    """Run the workflow's own "what landed" snippet on a PR title."""
     snip = FLOW.split('FILES="$files" python3 -c \'\n', 1)[1].split("\n          ' 2>/dev/null", 1)[0]
     # PYTHONIOENCODING: Windows prints with cp1252 otherwise, and the zero-width space after @ breaks it
-    env = dict(os.environ, BODY=body, FILES=files, PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, TITLE=title, FILES=files, PYTHONIOENCODING="utf-8")
     return subprocess.run([sys.executable, "-c", textwrap.dedent(snip)], env=env, check=True,
                           capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
 
-def test_the_thank_you_quotes_their_first_real_sentence():
-    # CH 12-11 (connabyss PR 88): their words, quoted, never the title spliced into our sentence
-    assert quote("## What this changes\n\nFixes #52.\n\nAdds lcm. Also gcd.\n") == "> Adds lcm."
-    assert quote("- [x] Tests pass.\n\nThe real change is here.\n") == "> The real change is here."  # not a checklist
-    assert quote("Handle EOF.\n") == "> Handle EOF."  # a short sentence counts
-    # trawl PR 160: "e.g." is not the end of a sentence
-    assert quote("It writes the stack, e.g. `1 dup <5 5>`. Then more.\n") == "> It writes the stack, e.g. `1 dup <5 5>`."
-    assert quote("Supports lists, maps, etc. Fixes empty input.\n") == "> Supports lists, maps, etc."  # "etc." can end one
-    assert quote("Summary\n\nIt does a thing.\n") == "> It does a thing."  # a lone heading word doesn't
-    assert quote("Fixes the crash reported in #12.\n") == "> Fixes the crash reported in #12."
-    assert quote("Closes #3 and #4.\n\nAdds a word.\n") == "> Adds a word."
-    assert quote("", "tests/test_x.py\ndocs/User Guide.md\n") == "It changes `User Guide.md`."
-    assert quote("Thanks @bob for this one.\n") == "> Thanks @​bob for this one."
-    assert quote("#123 now handles empty input.\n") == "> #123 now handles empty input."  # not a heading
-    assert quote("```\npython tool.py --check\n```\n\nIt checks the tool.\n") == "> It checks the tool."  # not code
+def test_the_thank_you_says_what_landed_from_the_title_never_the_description():
+    # CH 12-11 (PF PR 189): the quoted first sentence of the description named the old problem as the change
+    assert landed("docs(page): say the Graham wonder answer in plain words (#172)") == (
+        "What landed: say the Graham wonder answer in plain words.")
+    assert landed("feat!: Add lcm (closes #52)") == "What landed: Add lcm."
+    assert landed("[WIP] fix: wipe the cache on exit.") == "What landed: wipe the cache on exit."  # "wipe" keeps its w
+    assert landed("Fix the [docs link](https://x) for gcd") == "What landed: Fix the docs link for gcd."
+    assert landed("fix: credit @bob") == "What landed: credit @\u200bbob."
+    assert landed("Update", "tests/test_x.py\ndocs/User Guide.md\n") == "It changes `User Guide.md`."  # one word: the file
+    assert landed("fix: x", "tests/test_x.py\n") == ""  # nothing to name: say nothing
+
+
+def backfill():
+    """The hand-started run's own code that takes the old quote out of past thank-yous, loaded without running it."""
+    src = FLOW.split("python3 - <<'PY'\n", 1)[1].split("\n          PY\n", 1)[0]
+    ns = {"__name__": "backfill"}
+    exec(textwrap.dedent(src), ns)
+    return ns
+
+
+def test_a_hand_started_run_takes_the_old_quote_out_of_past_thank_yous():
+    # CH 12-11 (PF PR 189): the live thank-yous with a quote get the "What landed" line instead, once, by the bot
+    bf = backfill()
+    old = ("Merged, your 15th across these repos. Thanks @200msEthan.\n\n> The Graham's number wonder answer said "
+           "\"every new floor freezes one more digit on the right\".\n\nCloses #172. [Try it in the playground](P).\n"
+           "<!-- welcome:merged -->")
+    new = bf["fixed"](old, "docs(page): say the Graham wonder answer in plain words (#172)", "page/page.src.html\n")
+    assert new == ("Merged, your 15th across these repos. Thanks @200msEthan.\n\nWhat landed: say the Graham wonder "
+                   "answer in plain words.\n\nCloses #172. [Try it in the playground](P).\n<!-- welcome:merged -->")
+    assert bf["fixed"](new, "x", "") is None  # already fixed: a second run leaves it alone
+    two = "Merged. Thanks @a.\n\n> One line.\n> Two lines.\n\nCloses #3.\n<!-- welcome:merged -->"
+    assert bf["fixed"](two, "fix: x", "tests/t.py\n") == "Merged. Thanks @a.\n\nCloses #3.\n<!-- welcome:merged -->"
+    # the same words as a new thank-you, so old and new read alike
+    for title, files in [("feat!: Add lcm (closes #52)", ""), ("[WIP] fix: wipe it.", ""), ("Update", "docs/A.md\n")]:
+        assert bf["landed"](title, files) == landed(title, files)

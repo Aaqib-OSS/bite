@@ -347,7 +347,11 @@ def facts(gh, repo, p, owner, never, testable, notes_fix=False):
             "notes": coderabbit_notes(reviews, talk, answerers) + (
                 [{"id": "cap", "title": "over 1,000 reviews: couldn't read them all", "file": "", "prompt": ""}]
                 if len(reviews) >= 1000 else []), "ci_approval": ci_approval, "pushed": pushed,
-            "notes_fix": notes_fix}
+            "notes_fix": notes_fix,
+            # our own "@coderabbitai review" asks, so a spent one can be taken down (tidy_review_asks)
+            "asks": [(c.get("id"), m.group(1)) for c in talk
+                     if (c.get("user") or {}).get("login") in night_suggest.OUR_BOTS
+                     for m in [re.search(r"<!-- night-shift:review (\w+) -->", c.get("body") or "")] if m]}
 
 
 def ask_review(gh, f, dry_run, log, stopped):
@@ -361,6 +365,18 @@ def ask_review(gh, f, dry_run, log, stopped):
     gh.call("POST", f"/repos/{repo}/issues/{pr}/comments", {"body": f"@coderabbitai review\n\n{mark}"})
     log(f"night shift: asked CodeRabbit to review {repo}#{pr} at {f['sha'][:7]}")
     return True
+
+
+def tidy_review_asks(gh, f, dry_run, log, stopped):
+    """Take down our "@coderabbitai review" asks once they're spent: CodeRabbit has reviewed the head commit, or the
+    ask was for an older commit. A stranger's PR shouldn't keep a pile of robot pings (fluff audit 12-11). The one ask
+    for an unreviewed head stays until CodeRabbit answers it."""
+    spent = [cid for cid, sha in f.get("asks") or [] if cid and (f.get("coderabbit") or sha != f["sha"])]
+    for cid in spent:
+        if dry_run or stopped():
+            return
+        gh.call("DELETE", f"/repos/{f['repo']}/issues/comments/{cid}")
+        log(f"night shift: took down a spent CodeRabbit ask on {f['repo']}#{f['pr']}")
 
 
 def outside_note(gh, f, verdict, dry_run, log, stopped=lambda: False):
@@ -545,6 +561,7 @@ def run(cfg, st, now, log, gh_for, fixer, stopped, never, owner, testable=lambda
                     outside_hello(gh, f, v, dry_run, log, stopped)
                 elif v["bucket"] == "wait" and f.get("stale_review") and f["checks"][0] == "green":
                     ask_review(gh, f, dry_run, log, stopped)
+                tidy_review_asks(gh, f, dry_run, log, stopped)
             except (urllib.error.URLError, OSError, ValueError, KeyError, PermissionError) as e:
                 log(f"~ night shift: {repo}#{p.get('number')} skipped this pass: {e}")
     st["sorted"] = {"t": now, "board": board}

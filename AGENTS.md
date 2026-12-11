@@ -158,10 +158,10 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It applies to you too. These are 
 - A link to a new page can go in the same pull request that adds the page; the link check reads it from there.
 - Your pull request's title becomes its line in the release notes. Write it as a short
   [Conventional Commit](https://www.conventionalcommits.org/): `fix(recent): refuse --jobs 0 instead of quietly using 1`.
-- Add an `Assisted-by: <tool>` line to the commit message or the pull request, and check the boxes in the template's checklist
-  honestly. Write n/a on a line that doesn't apply.
+- Add an `Assisted-by: <tool>` line to the commit message or the pull request. Fill in the template's "How you
+  checked it" with the commands you ran, and check its two boxes honestly.
 - When you draft a review of someone's pull request, follow "How we review" in CONTRIBUTING.md.
-- After you open the pull request, read every bot comment, not just the first one: CI, the PR checklist check,
+- After you open the pull request, read every bot comment, not just the first one: CI, the PR desk note,
   Bite's own check and CodeRabbit (its full review can land minutes after its first pass, and its summary has
   checks too). Fix what's real or reply saying why not. Push your fixes in one commit, not a drip of small ones.
 - Don't reply to each review round. Fix what's real in your next push and resolve the threads you fixed. Once the

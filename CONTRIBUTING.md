@@ -57,10 +57,11 @@ The tests need no key and no network. They should all pass before and after your
 - Bite's scope is deliberately narrow: it checks "fixed" claims in commits. Please open an issue before
   building something bigger, so we can talk first.
 
-## PR checklist
+## Your pull request
 
-Opening a PR fills in a short checklist for you. Its check never blocks your PR; it only reminds you of a box
-left unchecked. The one real ask:
+Opening a PR fills in a short template: what changed and why, and how you checked it. If the title isn't a
+Conventional Commit or "How you checked it" is empty, the PR desk robot leaves one friendly note that turns into a
+check mark once it's fixed. It never blocks your PR. The one real ask:
 
 - **For a bug fix, a test that fails without your change.** That's Bite's whole point, so we hold ourselves to
   it too. Not sure your test catches it? Run `bite live` before you commit: it tells you whether any test
@@ -98,7 +99,7 @@ Once it's merged, you're credited by name in [CONTRIBUTORS.md](CONTRIBUTORS.md) 
 | `bite.py` | the engine: settings, running tests, safe copies, the command filter for the paid step's worker |
 | `repo.py` | git and settings helpers |
 | `ask.py` | `bite ask`, questions about a fix in plain words |
-| `open_pr.py`, `action.yml`, `bot/` | the GitHub Action and the repo's own bots (like the PR checklist check) |
+| `open_pr.py`, `action.yml`, `bot/` | the GitHub Action and the repo's own bots (like the welcome bot) |
 | `tests/` | the tests; `tests/selftest.py` is the big one and runs inside `python -m pytest` |
 | `plugin/`, `plugin-live/`, `skills/` | the Claude Code plugins and the agent skill |
 | `docs/` | the longer guides |

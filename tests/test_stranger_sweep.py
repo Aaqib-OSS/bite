@@ -116,14 +116,78 @@ def test_a_repo_with_outside_prs_and_no_copy_desk_is_reported():
     assert rows[1][2] == "offers issue 84 as a starter, but it's closed"
 
 
-def test_report_opens_one_issue_then_closes_it_when_clean():
+BOARD = {"number": 407, "title": sw.BOARD_TITLE, "state": "closed", "body": sw.BOARD_MARK + " board",
+         "html_url": "https://github.com/connabyss/bite/issues/407"}
+OLD = {"number": 403, "title": sw.TITLE, "state": "open", "body": sw.MARK + " old"}
+
+
+def on_board(s, comments, old_issue=None):
+    """GETs answer from a fake GitHub that has the board, our comments under it and maybe the old daily issue."""
+    def call(m, p, b=None):
+        s.calls.append((m, p, b))
+        if m != "GET":
+            return None
+        if "/issues/407/comments" in p:
+            return comments if "page=1" in p or "page" not in p else []
+        if "state=open" in p:
+            return [old_issue] if old_issue else []
+        return [BOARD] + ([old_issue] if old_issue else []) if "page=1" in p or "page" not in p else []
+    s.call = call
+
+
+def test_the_report_is_one_folded_comment_under_the_board_and_retires_the_old_issue():
     s = FakeSweep({})
+    s.calls = []
+    on_board(s, [], OLD)
     s.report([("a", "u", "dead link: x")])
-    assert s.calls[-1][0] == "POST" and s.calls[-1][2]["title"] == sw.TITLE
-    issue = {"number": 7, "title": sw.TITLE, "state": "open", "body": sw.MARK + " old"}
-    s.call = lambda m, p, b=None: (s.calls.append((m, p, b)), [issue] if m == "GET" else None)[1]
+    writes = [c for c in s.calls if c[0] != "GET"]
+    assert writes[0][:2] == ("POST", "/repos/connabyss/bite/issues/407/comments")  # the board first, then the old one
+    assert writes[1] == ("POST", "/repos/connabyss/bite/issues/403/comments", writes[1][2])  # points at the board
+    assert "issues/407" in writes[1][2]["body"] and writes[2] == ("PATCH", "/repos/connabyss/bite/issues/403",
+                                                                  {"state": "closed"})
+    body = writes[0][2]["body"]
+    assert body.startswith(sw.MARK) and "<details><summary><b>Stranger sweep:</b> 1 thing" in body
+    assert "- [a](u): dead link: x" in body and body.endswith("</details>")
+    assert not [c for c in s.calls if c[1].startswith("/repos/connabyss/bite/issues") and c[0] == "POST"
+                and c[2] and "title" in c[2]]  # never a new issue
+
+
+def test_the_old_issue_stays_open_until_the_board_holds_the_report():
+    s = FakeSweep({})
+    s.calls = []
+    on_board(s, [], OLD)
+    s.errors, s.failed = ["connabyss/trawl: couldn't read pinned posts (HTTP 502)"], {"trawl"}
+    s.report([])  # an unfinished first read writes nothing to the board, so the old issue keeps its rows
+    assert [c for c in s.calls if c[0] != "GET"] == []
+
+
+def test_a_failed_close_of_the_old_issue_never_blocks_the_report():
+    s = FakeSweep({})
+    s.calls = []
+    on_board(s, [], OLD)
+    inner = s.call
+
+    def call(m, p, b=None):
+        if m != "GET" and "/issues/403" in p:
+            raise RuntimeError("HTTP 403")
+        return inner(m, p, b)
+    s.call = call
+    s.report([("a", "u", "dead link: x")])
+    assert [c[:2] for c in s.calls if c[0] != "GET"] == [("POST", "/repos/connabyss/bite/issues/407/comments")]
+
+
+def test_a_clean_sweep_edits_its_comment_to_all_clean():
+    s = FakeSweep({})
+    s.calls = []
+    mine = {"id": 9, "user": {"login": "github-actions[bot]"}, "body": sw.render([("a", "u", "x")])}
+    fake = {"id": 10, "user": {"login": "someone"}, "body": sw.MARK + " pasted"}
+    on_board(s, [fake, mine])
+    assert s.open_report()
     s.report([])
-    assert [c[0] for c in s.calls[-3:]] == ["GET", "POST", "PATCH"] and s.calls[-1][2] == {"state": "closed"}
+    assert [c for c in s.calls if c[0] != "GET"] == [
+        ("PATCH", "/repos/connabyss/bite/issues/comments/9", {"body": f"{sw.MARK}\n{sw.CLEAN}"})]
+    mine["body"] = f"{sw.MARK}\n{sw.CLEAN}"
+    assert not s.open_report()  # the 10-minute re-check stops once it's clean
 
 
 def test_graphql_errors_count_as_an_unfinished_read():
@@ -137,18 +201,18 @@ def test_graphql_errors_count_as_an_unfinished_read():
         raise AssertionError("GraphQL errors were taken as an empty answer")
 
 
-def test_an_unfinished_read_never_closes_the_report_or_drops_that_repos_rows():
+def test_an_unfinished_read_never_says_clean_or_drops_that_repos_rows():
     old = sw.render([("trawl: Discussion 89", "u89", "offers issue 84 as a starter, but it's closed"),
                      ("bite: Discussion 227", "u227", "dead link: x")])
-    issue = {"number": 7, "title": sw.TITLE, "state": "open", "body": old}
+    mine = {"id": 9, "user": {"login": "github-actions[bot]"}, "body": old}
     s = FakeSweep({})
     s.calls = []
-    s.call = lambda m, p, b=None: (s.calls.append((m, p, b)), [issue] if m == "GET" else None)[1]
+    on_board(s, [mine])
     s.errors, s.failed = ["connabyss/trawl: couldn't read pinned posts (HTTP 502)"], {"trawl"}
     s.report([])
-    assert [c[0] for c in s.calls] == ["GET"]  # no "all clean", no close
+    assert [c[0] for c in s.calls if c[0] != "GET"] == []  # no "all clean"
     s.report([("bite: Discussion 227", "u227", "dead link: x")])
-    body = s.calls[-1][2]["body"]
+    body = [c for c in s.calls if c[0] != "GET"][-1][2]["body"]
     assert "offers issue 84" in body and "dead link: x" in body and "couldn't read everything" in body
 
 

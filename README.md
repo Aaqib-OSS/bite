@@ -294,6 +294,9 @@ Monthly sponsors: none yet. Be the first.
 
 ---
 
-Also by me: [Cold Case Unit](https://connabyss.github.io/cold-case/), which opens a murder case on every GitHub project its owner walked away from.
+Also by me:
+
+- [Past Forever](https://github.com/connabyss/past-forever), a language that runs infinite loops to the end in 10-adic arithmetic and proves each answer it prints.
+- [Trawl](https://github.com/connabyss/trawl), a small language for hunting patterns in the integers, with a native compiler.
 
 MIT licensed.

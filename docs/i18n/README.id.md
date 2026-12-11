@@ -157,7 +157,7 @@ Bite terdaftar di [awesome-python-testing](https://github.com/cleder/awesome-pyt
 ## Batas-batas, secara jelas
 
 - **Majoritas klaim Berlaku.** Di semua ronde hingga sekarang, Bite mencoba 137 klaim "perbaikan" yang bisa diuji (semua dari commit yang dibuat dengan Claude Code, AI yang ronde tersebut lihat). 8 yang salah (sekitar 1 dari 17), dan 4 yang masih rusak pada kode hari ini. Di proyek yang diberi uji biasanya tidak menemukan apa-apa, dan itu jawaban yang benar.
-- **Sunyi bukan berarti lolos.** Bite hanya menampilkan test gagal yang dinilai adil dan nyata oleh pemeriksaan kedua. Check kedua tersebut telah membuang lebih dari 10 test gagal yang tidak adil. Klaim yang membuktikan hanya membuktikan klaim satu, bukan bahwa commit bebas dari bug lain.
+- **Sunyi bukan berarti lolos.** Bite hanya menampilkan test gagal yang dinilai adil dan nyata oleh pemeriksaan kedua. Check kedua tersebut telah membuang lebih dari 10 test gagal yang tidak adil. Klaim yang terbukti hanya membuktikan klaim itu, bukan bahwa commit bebas dari bug lain.
 - **Butuh test proyek untuk berjalan.** Jika mereka tidak berjalan pada salinan bersih, Bite tidak bisa memeriksa commit tersebut.
 - **Mendeteksi bug lebih lemah daripada memeriksa klaim.** Dalam pencarian malam 10 proyek, dua hakim AI buta telah menilai 21 dari 22 perbaikan yang terbukti sebagai bug dan tidak ada yang salah, namun Bite hanya menemukan 1 dari 10 bug yang pengasuh segera memperbaiki.
 - **Sample Kecil, AI hakim.** Hakim membaca kode tanpa menjalankannya. Checks manusia adalah perbaikan dan penggabungan pengasuh di atas.
@@ -204,15 +204,15 @@ Laporan bug, perbaikan dan PR bantu AI sangat diterima: [CONTRIBUTING.md](https:
 
 <!-- ALL-CONTRIBUTORS-LIST:END -->
 
-## Want it done for you?
+## Mau dijalankan untuk Anda?
 
-Rather not set it up yourself? Email [connabyss.code@proton.me](mailto:connabyss.code@proton.me) with a link to your
-repo, and I'll run Bite on it and send you the report.
+Tidak mau memasangnya sendiri? Kirim email ke [connabyss.code@proton.me](mailto:connabyss.code@proton.me) dengan tautan
+ke repo Anda, dan saya akan menjalankan Bite di sana lalu mengirimkan laporannya.
 
-## Sponsors
+## Sponsor
 
-Bite is free and stays free. If it saved you from a false "fixed", you can
-[sponsor its maker](https://github.com/sponsors/connabyss) and keep it improving.
+Bite gratis dan akan tetap gratis. Jika Bite pernah menyelamatkan Anda dari "fixed" yang palsu, Anda bisa
+[mensponsori pembuatnya](https://github.com/sponsors/connabyss) agar Bite terus berkembang.
 
 <!-- Sponsor rewards, kept by the maintainer (the tiers on github.com/sponsors/connabyss promise these):
       $10 a month: the sponsor's name goes on the connabyss profile front page (connabyss/connabyss README)
@@ -220,10 +220,13 @@ Bite is free and stays free. If it saved you from a false "fixed", you can
       $5 one time, when the sponsor picked Bite: their name goes in the "Thank you" of the next release's notes (put it in the
       first paragraph of that version's CHANGELOG.md section, which opens the release notes).
       GitHub emails connabyss about each new sponsor. Remove a monthly name when they stop. -->
-Monthly sponsors: none yet. Be the first.
+Sponsor bulanan: belum ada. Jadilah yang pertama.
 
 ---
 
-Also by me: [Cold Case Unit](https://connabyss.github.io/cold-case/), which opens a murder case on every GitHub project its owner walked away from.
+Juga dari saya:
 
-MIT licensed.
+- [Past Forever](https://github.com/connabyss/past-forever), bahasa pemrograman yang menjalankan loop tak berujung sampai selesai dalam aritmetika 10-adik dan membuktikan setiap jawaban yang dicetaknya.
+- [Trawl](https://github.com/connabyss/trawl), bahasa kecil untuk berburu pola dalam bilangan bulat, dengan compiler native.
+
+Berlisensi MIT.

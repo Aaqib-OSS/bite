@@ -159,6 +159,26 @@ def test_night_clerks_own_client_still_refuses_merges_without_the_shifts_rule(mo
         shift.call("DELETE", "/repos/connabyss/bite/git/refs/heads/main")
 
 
+def test_the_shift_client_may_take_down_a_comment_and_no_other_delete(monkeypatch):
+    seen = {}
+
+    def fake_run(cfg, state, now, log, token_for, clock=None, issue_token_for=None, ask=None):
+        seen["shift"] = token_for("connabyss/bite")
+
+    def offline(*a, **k):
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(night_clerk.night_shift, "run", fake_run)
+    monkeypatch.setattr(night_clerk.urllib.request, "urlopen", offline)
+    night_clerk.run_night_shift({}, {}, NOW, lambda m: None, {}, make=lambda cfg, repo, perms=None: night_clerk.GitHub("t"))
+    with pytest.raises(urllib.error.URLError):  # past the gate: a spent CodeRabbit ask can come down
+        seen["shift"].call("DELETE", "/repos/connabyss/bite/issues/comments/5")
+    for path in ("/repos/connabyss/bite/git/refs/heads/main", "/repos/connabyss/bite/issues/5",
+                 "/repos/connabyss/bite"):
+        with pytest.raises(PermissionError):
+            seen["shift"].call("DELETE", path)
+
+
 def test_a_doorbell_item_gets_one_holding_reply(tmp_path, monkeypatch):
     handoff(tmp_path, items=[], holds=["connabyss/bite"])
     gh = GH(doorbell=[{"number": 7}, {"number": 8}, {"number": 9}],

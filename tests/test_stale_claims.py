@@ -64,6 +64,19 @@ def test_a_pull_request_opened_before_this_claim_does_not_count():
     assert what([pr_event("2026-11-25")], 20) == "nudge"
 
 
+def test_a_pull_request_the_pr_desk_claimed_for_them_counts():
+    # The desk assigns alice after her pull request (no. 7) is opened; its own note says so. That open pull
+    # request is her claim, so no nudge and no release (CodeRabbit on trawl PR 169).
+    old = pr_event("2026-11-25")
+    old["source"]["issue"]["number"] = 7
+    note = comment(sc.BOT, 1, "<!-- pr-desk:claim:7 --><!-- pr-desk:assigned -->\nTaken: @alice is fixing this in #7.")
+    assert what([old, note], 20) is None
+    assert what([old, comment("mallory", 1, "<!-- pr-desk:claim:7 -->")], 20) == "nudge"  # a pasted mark is not ours
+    closed = pr_event("2026-11-25")
+    closed["source"]["issue"].update(number=7, state="closed")
+    assert what([closed, note], 20) == "nudge"  # closed unmerged: back to the normal rules
+
+
 def fake_github(monkeypatch, timelines, labels=("good first issue",), assignees=("alice",)):
     """First timeline read gets timelines[0], the re-read right before acting gets timelines[1]. Returns the
     list of gh calls as (args, data)."""
