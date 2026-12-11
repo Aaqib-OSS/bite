@@ -1,0 +1,7 @@
+{
+  "repo": "connabyss/bite",
+  "posts": [
+    {"discussion": 227, "template": "welcome.md"},
+    {"discussion": 267, "template": "show-and-tell-prosemirror.md"}
+  ]
+}

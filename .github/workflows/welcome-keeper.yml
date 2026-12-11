@@ -1,0 +1,91 @@
+name: welcome keeper
+
+# Keeps the pinned Discussions true (.github/welcome_keeper.py): each post is rebuilt from its template in
+# .github/welcome/ plus live GitHub data, every link is checked, and anything stale is taken out before a stranger
+# sees it (one report issue says what). A hand edit to a post is replaced: change the template instead.
+# It runs within about a minute of anything the posts talk about changing, and every 6 hours anyway (outside links can die quietly).
+# The job that writes only ever runs main's own copy of the keeper. On a pull request that changes the keeper, a
+# separate job runs the PR's copy with read-only access, so it can print what it would post and nothing more.
+on:
+  issues:
+    types: [opened, closed, reopened, assigned, unassigned, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]  # "I'd like to take this" takes an issue off the Grab one list
+  push:
+    branches: [main]          # a merge: new contributor, new template
+  release:
+    types: [published]
+  workflow_run:
+    workflows: [codeql]       # starts on every pull request, so a PR that says "Fixes #5" takes issue 5 off the list
+    types: [requested]
+  schedule:
+    - cron: "41 */6 * * *"    # every 6 hours: outside links can die quietly
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/welcome_keeper.py"
+      - ".github/welcome/**"
+      - ".github/workflows/welcome-keeper.yml"
+
+permissions: {}
+
+jobs:
+  check:
+    # On a pull request that changes the keeper: print what it would post, with read-only access.
+    if: github.event_name == 'pull_request'
+    concurrency:
+      group: welcome-keeper-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      discussions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: python3 .github/welcome_keeper.py --dry-run
+
+  keep:
+    if: >-
+      github.event_name != 'pull_request' && github.repository == 'connabyss/bite' &&
+      (github.event_name != 'issue_comment' || (!github.event.issue.pull_request && github.event.comment.user.type != 'Bot'))
+    # Only runs that really publish share this group, so a skipped event can't cancel a publish. The newest run
+    # rebuilds everything, so an older one waiting in line has nothing left to add.
+    concurrency:
+      group: welcome-keeper-main
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write        # the one report issue
+      discussions: write   # the posts themselves
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}  # the app step needs both the variable and the key
+    steps:
+      # The workflow's own token may write Discussions but GitHub refuses it an edit of a post a person wrote
+      # ("Resource not accessible by integration"). The bots' own GitHub App edits them instead. Without the app
+      # (or without its Discussions permission) this step fails softly and the run says so in its report.
+      - id: app
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-discussions: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Rebuild, check and post
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: python3 .github/welcome_keeper.py
