@@ -1,0 +1,155 @@
+"""Tech-debt scout: once a week, finds the longest function in the repo's Python code and turns it into one starter
+issue, with its file, line and length, and a plain hint on how a newcomer could split it. No AI involved: it only
+reads the code and posts fixed text. Runs from .github/workflows/tech-debt-scout.yml. Set the repository variable
+TECH_DEBT_OFF to true to stop it.
+
+Local dry run: GITHUB_REPOSITORY=connabyss/bite python .github/tech_debt_scout.py --dry-run
+"""
+
+import ast
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+# tests/ and .github/ hold test helpers and the robots themselves (this one too); evidence/ holds copies of other
+# projects' tests. None of them is code a newcomer should split.
+SKIP = {"tests", ".github", ".venv", "evidence"}
+FOOTER = "\n\n<sub>This note is automatic, from the tech-debt-scout workflow.</sub>"
+LABEL = "good first issue"
+BOT = "github-actions[bot]"  # who posts as the workflow's GITHUB_TOKEN; only its issues count as the scout's
+
+
+def longest_function(root):
+    """The longest function under root, skipping SKIP folders and files Python can't parse:
+    (path relative to root, function node, length in lines), or None if there are no functions."""
+    longest_length = -1
+    longest_func = None
+    longest_file = None
+
+    for path in sorted(Path(root).rglob("*.py")):
+        rel = path.relative_to(root)
+        if any(part in SKIP for part in rel.parts):
+            continue
+
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):  # unreadable, broken, not UTF-8, or a null byte
+            continue
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                end_lineno = node.end_lineno or node.lineno
+                length = end_lineno - node.lineno + 1
+
+                if length > longest_length:
+                    longest_length = length
+                    longest_func = node
+                    longest_file = rel
+
+    if longest_func is None:
+        return None
+    return longest_file, longest_func, longest_length
+
+
+def marker(path, node):
+    return f"<!-- tech-debt-scout:{path.as_posix()}:{node.name} -->"
+
+
+def title(path, node, length):
+    return f"Split {node.name}() in {path.as_posix()} ({length} lines)"
+
+
+def issue_body(path, node, length, repo):
+    start = node.lineno
+    end = node.end_lineno or start
+    rel_posix = path.as_posix()
+    link = f"https://github.com/{repo}/blob/HEAD/{rel_posix}#L{start}-L{end}"
+    return (
+        marker(path, node)
+        + "\n"
+        + f"`{node.name}()` in [{rel_posix} line {start}]({link}) is {length} lines long, the longest function "
+        "in this repo's code (tests/ and .github/ are left out). A function that long is hard to read, test "
+        "and change.\n\n"
+        "**How to start:** pick one block inside it that does a single job, like a loop or a long `if`, move it "
+        "into a small function with a clear name, and call that in its place. Run `python -m pytest -n auto` "
+        "after each move. One small move is a fine first pull request.\n\n"
+        "Comment here first to say you're taking it." + FOOTER
+    )
+
+
+# ---------- GitHub (gh api, like the repo's other helpers) ----------
+
+def gh(*args, data=None):
+    cmd = ["gh", "api", *args]
+    if data is not None:
+        cmd += ["--input", "-"]
+    out = subprocess.run(cmd, input=json.dumps(data) if data is not None else None,
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out) if out.strip() else None
+
+
+def pages(path):
+    page = 1
+    while True:
+        sep = "&" if "?" in path else "?"
+        batch = gh(f"{path}{sep}per_page=100&page={page}")
+        if batch is None:
+            return
+        yield from batch
+        if len(batch) < 100:
+            return
+        page += 1
+
+
+def already_open(repo, mark):
+    """The number of an open issue the scout itself filed with this marker, or None. Every open issue is checked,
+    not just labeled ones, so taking the label off doesn't lead to a twin. Only the bot's own issues count, so
+    nobody can hold a function back by pasting its marker into an issue of theirs."""
+    for issue in pages(f"repos/{repo}/issues?state=open"):
+        if "pull_request" in issue or (issue.get("user") or {}).get("login") != BOT:
+            continue
+        if mark in (issue.get("body") or ""):
+            return issue["number"]
+    return None
+
+
+def scout(repo, root, dry):
+    """Files one starter issue for the longest function, unless the scout already has one open for it.
+    Returns what it did: ("none", None), ("open", number), ("dry", None) or ("new", number)."""
+    found = longest_function(root)
+    if found is None:
+        return "none", None
+    path, node, length = found
+    n = already_open(repo, marker(path, node))
+    if n:
+        return "open", n
+    if dry:
+        print(f"--- would file: {title(path, node, length)}\n{issue_body(path, node, length, repo)}")
+        return "dry", None
+    try:
+        gh(f"repos/{repo}/labels", "-X", "POST", "-f", f"name={LABEL}", "-f", "color=7057ff",
+           "-f", "description=Good for newcomers")
+    except subprocess.CalledProcessError:
+        pass  # it exists
+    issue = gh(f"repos/{repo}/issues", data={"title": title(path, node, length), "labels": [LABEL],
+                                            "body": issue_body(path, node, length, repo)})
+    if issue is None:
+        raise RuntimeError("GitHub API did not return the created issue.")
+    return "new", issue["number"]
+
+
+def main(argv):
+    if os.environ.get("TECH_DEBT_OFF", "").lower() == "true":
+        print("TECH_DEBT_OFF is true: doing nothing.")
+        return 0
+    repo = os.environ["GITHUB_REPOSITORY"]
+    what, n = scout(repo, Path(__file__).resolve().parent.parent, "--dry-run" in argv)
+    print({"none": "no functions found", "open": f"already open: #{n}", "dry": "dry run, nothing filed",
+           "new": f"filed #{n}"}[what])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

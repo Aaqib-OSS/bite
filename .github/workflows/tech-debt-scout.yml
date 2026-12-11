@@ -1,0 +1,32 @@
+name: tech-debt-scout
+
+# Once a week, finds the longest function in the repo's Python code (tests/ and .github/ left out) and files ONE
+# starter issue for it, unless the scout already has one open for that function. Fixed text, no AI. Stop it by
+# setting the repository variable TECH_DEBT_OFF to true.
+on:
+  schedule:
+    - cron: "37 9 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time: a manual run waits for the weekly one, so both can't file the same function.
+concurrency:
+  group: tech-debt-scout
+  cancel-in-progress: false
+
+jobs:
+  scout:
+    if: github.repository_owner == 'connabyss' && vars.TECH_DEBT_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # to file the starter issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TECH_DEBT_OFF: ${{ vars.TECH_DEBT_OFF }}
+        run: python3 .github/tech_debt_scout.py
