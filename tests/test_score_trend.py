@@ -49,6 +49,34 @@ def test_report_shows_the_trend():
     assert '<span class="trend up">↑ up from 0/2 last run</span>' in page
 
 
+def _assert_stamp_clear_of_score_and_cat(svg):
+    import math
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(svg)
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    stamp = root.find(".//svg:g[@transform='rotate(-8 225 545)']", ns)
+    assert stamp is not None
+    rect = stamp.find("svg:rect", ns)
+    score = root.find(".//svg:text[@y='320']", ns)
+    cat_ring = root.find(".//svg:circle[@r='150']", ns)
+    assert rect is not None and score is not None and cat_ring is not None
+
+    angle = math.radians(8)
+    half_width = float(rect.attrib["width"]) / 2
+    half_height = float(rect.attrib["height"]) / 2
+    stroke = float(rect.attrib["stroke-width"]) / 2
+    center_x = float(rect.attrib["x"]) + half_width
+    center_y = float(rect.attrib["y"]) + half_height
+    stamp_right = center_x + math.cos(angle) * half_width + math.sin(angle) * half_height + stroke
+    stamp_top = center_y - math.sin(angle) * half_width - math.cos(angle) * half_height - stroke
+    score_left = float(score.attrib["x"])
+    cat_bottom = 315 + float(cat_ring.attrib["r"]) + float(cat_ring.attrib["stroke-width"]) / 2
+
+    assert stamp_right < score_left
+    assert stamp_top > cat_bottom
+
+
 def test_share_card():
     import xml.dom.minidom
     root = Path(tempfile.mkdtemp(prefix="my&shop"))
@@ -58,3 +86,18 @@ def test_share_card():
     assert ">3/4</text>" in text and "Up from 1/4 last run" in text and 'width="1200" height="630"' in text
     assert 'font-size="130"' in recent.write_card(root, 100, 120).read_text(encoding="utf-8")  # long scores fit
     assert recent.write_card(root, 0, 0) is None
+
+    perfect = recent.write_card(root, 5, 5).read_text(encoding="utf-8")
+    imperfect = recent.write_card(root, 4, 5).read_text(encoding="utf-8")
+    xml.dom.minidom.parseString(perfect)
+    xml.dom.minidom.parseString(imperfect)
+    assert '>BITE-PROOF</text>' in perfect
+    assert 'stroke="#5fbf86"' in perfect
+    assert 'transform="rotate(-8 225 545)"' in perfect
+    assert '>BITE-PROOF</text>' not in imperfect
+
+    long_perfect = recent.write_card(root, 1000, 1000).read_text(encoding="utf-8")
+    xml.dom.minidom.parseString(long_perfect)
+    assert ">1000/1000</text>" in long_perfect
+    _assert_stamp_clear_of_score_and_cat(perfect)
+    _assert_stamp_clear_of_score_and_cat(long_perfect)

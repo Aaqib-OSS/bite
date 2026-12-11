@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2440" height="700" viewBox="0 0 2440 700" role="img" aria-label="Bite share card comparison: a perfect score with BITE-PROOF stamp and an incomplete score without it">
+<rect width="2440" height="700" fill="#111110"/>
+<text x="20" y="36" fill="#5fbf86" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="26" font-weight="700">PERFECT SCORE · 5/5</text>
+<text x="1230" y="36" fill="#e0a84a" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="26" font-weight="700">INCOMPLETE SCORE · 4/5</text>
+<svg x="10" y="55" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Bite score for perfect-demo: 5 of 5 changes noticed by a test">
+<rect width="1200" height="630" fill="#161615"/>
+<g transform="translate(225 315)"><circle r="150" fill="#22211f" stroke="#2c2b29" stroke-width="28"/><circle r="150" fill="none" stroke="#5fbf86" stroke-width="28" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="942.5 942.5"/><svg x="-80" y="-84" width="160" height="166" viewBox="20 14 160 166"><defs><mask id="m-perfect-demo"><rect width="200" height="200" fill="white"/><path d="M86 133 Q93 140 100 133 Q107 140 114 133" fill="none" stroke="black" stroke-width="3.2" stroke-linecap="round"/></mask></defs><g mask="url(#m-perfect-demo)"><path fill="#141118" d="M36 102 C34 80 38 52 44 24 C60 38 72 50 80 56 Q100 50 120 56 C128 50 140 38 156 24 C162 52 166 80 164 102 C164 142 136 170 100 170 C64 170 36 142 36 102 Z"/></g><path fill="#c4e83a" d="M54 98 Q76 84 93 105 Q70 117 54 98 Z"/><path fill="#c4e83a" d="M146 98 Q124 84 107 105 Q130 117 146 98 Z"/><ellipse cx="75" cy="101" rx="2.6" ry="9" fill="#141118"/><ellipse cx="125" cy="101" rx="2.6" ry="9" fill="#141118"/><path fill="#e88a96" d="M95 122 L105 122 L100 128 Z"/><path fill="#fbf8ee" d="M104.5 136.5 L112 136 L108 149 Z"/></svg></g>
+<g font-family="system-ui,-apple-system,'Segoe UI',sans-serif" fill="#ecebe6">
+<text x="450" y="150" font-size="34" fill="#9a9992">Bite score · perfect-demo</text>
+<text x="442" y="320" font-size="190" font-weight="700" fill="#5fbf86">5/5</text>
+<text x="450" y="392" font-size="30">Every change Bite checked had a test that noticed it.</text>
+<text x="450" y="560" font-size="24" fill="#9a9992">2026-12-11 · if this change disappeared, would any test notice?</text>
+<text x="450" y="596" font-size="24" fill="#9a9992">github.com/connabyss/bite</text></g>
+<g transform="rotate(-8 225 545)" fill="none" stroke="#5fbf86" stroke-linejoin="round"><rect x="105" y="510" width="240" height="70" rx="5" stroke-width="7"/><rect x="115" y="520" width="220" height="50" rx="2" stroke-width="2"/><text x="225" y="554" fill="#5fbf86" stroke="none" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="25" font-weight="800" letter-spacing="1.3" text-anchor="middle">BITE-PROOF</text></g>
+</svg>
+<svg x="1230" y="55" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Bite score for incomplete-demo: 4 of 5 changes noticed by a test">
+<rect width="1200" height="630" fill="#161615"/>
+<g transform="translate(225 315)"><circle r="150" fill="#22211f" stroke="#2c2b29" stroke-width="28"/><circle r="150" fill="none" stroke="#e0a84a" stroke-width="28" stroke-linecap="round" transform="rotate(-90)" stroke-dasharray="754.0 942.5"/><svg x="-80" y="-84" width="160" height="166" viewBox="20 14 160 166"><defs><mask id="m-incomplete-demo"><rect width="200" height="200" fill="white"/><path d="M86 133 Q93 140 100 133 Q107 140 114 133" fill="none" stroke="black" stroke-width="3.2" stroke-linecap="round"/></mask></defs><g mask="url(#m-incomplete-demo)"><path fill="#141118" d="M36 102 C34 80 38 52 44 24 C60 38 72 50 80 56 Q100 50 120 56 C128 50 140 38 156 24 C162 52 166 80 164 102 C164 142 136 170 100 170 C64 170 36 142 36 102 Z"/></g><path fill="#c4e83a" d="M54 98 Q76 84 93 105 Q70 117 54 98 Z"/><path fill="#c4e83a" d="M146 98 Q124 84 107 105 Q130 117 146 98 Z"/><ellipse cx="75" cy="101" rx="2.6" ry="9" fill="#141118"/><ellipse cx="125" cy="101" rx="2.6" ry="9" fill="#141118"/><path fill="#e88a96" d="M95 122 L105 122 L100 128 Z"/><path fill="#fbf8ee" d="M104.5 136.5 L112 136 L108 149 Z"/></svg></g>
+<g font-family="system-ui,-apple-system,'Segoe UI',sans-serif" fill="#ecebe6">
+<text x="450" y="150" font-size="34" fill="#9a9992">Bite score · incomplete-demo</text>
+<text x="442" y="320" font-size="190" font-weight="700" fill="#e0a84a">4/5</text>
+<text x="450" y="392" font-size="30">A test noticed 4 of the 5 changes Bite checked.</text>
+<text x="450" y="560" font-size="24" fill="#9a9992">2026-12-11 · if this change disappeared, would any test notice?</text>
+<text x="450" y="596" font-size="24" fill="#9a9992">github.com/connabyss/bite</text></g>
+
+</svg>
+</svg>
