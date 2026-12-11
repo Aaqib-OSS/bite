@@ -2,6 +2,7 @@
 merges at most one per repo per pass pinned to the commit it checked, tries fixes on our own pull requests only in
 a sandbox where the full test suite judges, and pings the owner once a day. No key, no network: GitHub is faked."""
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -1589,3 +1590,51 @@ def test_the_public_reader_adds_its_page_query_with_the_right_separator(monkeypa
     so.Public().pages("/repos/o/r/issues?state=open", 1)
     assert seen == ["https://api.github.com/repos/o/r/pulls/1/files?per_page=100&page=1",
                     "https://api.github.com/repos/o/r/issues?state=open&per_page=100&page=1"]
+
+
+def test_a_newcomers_pr_with_two_robot_comments_gets_no_third():
+    # the robot team's comment budget (structure audit 12-11): bite 413 got two greetings plus Bite's check
+    f = facts(ours=False, author="someone", files=[{"filename": ".github/workflows/x.yml"}])
+    v = so.sort(f, CFG)
+    full = [{"id": 1, "user": {"login": "github-actions[bot]", "type": "Bot"}, "body": "<!-- copy-desk -->"},
+            {"id": 2, "user": {"login": "github-actions[bot]", "type": "Bot"}, "body": "<!-- bite-check -->"},
+            {"id": 3, "user": {"login": "coderabbitai[bot]", "type": "Bot"}, "body": "review"}]
+    gh = GH({}, comments={f["pr"]: full})
+    assert not so.outside_hello(gh, f, v, False, print)  # a courtesy hello waits for room
+    assert not [c for c in gh.calls if c[0] in ("POST", "PATCH")]
+    # ... but a note telling the author what to fix still goes out: not every hold shows as a red check
+    assert so.outside_note(gh, f, {"why": "the base branch is wrong", "bucket": "fix"}, False, print)
+    gh = GH({}, comments={f["pr"]: full[1:]})  # one of ours plus CodeRabbit: room for one more
+    assert so.outside_hello(gh, f, v, False, print)
+
+
+def test_a_newcomer_the_welcome_bot_already_greeted_gets_no_second_hello():
+    now = datetime(2026, 12, 11, 22, 0, tzinfo=timezone.utc)
+    rows = [{"when": "2026-12-11T21:00:00Z", "robot": "github-actions[bot]", "repo": "connabyss/bite", "item": 7,
+             "kind": "welcome", "link": "u"}]
+    assert so.greeted(rows, "connabyss/bite", 7, now=now)
+    assert not so.greeted(rows, "connabyss/bite", 8, now=now)
+    assert not so.greeted(rows, "connabyss/bite", 7, hours=0.5, now=now)
+
+
+def test_the_notes_to_newcomers_use_no_in_house_words():
+    # CH 12-11: "night shift" means nothing to a stranger
+    gh = GH({})
+    f = facts(ours=False, author="someone", files=[{"filename": ".github/workflows/x.yml"}])
+    so.outside_hello(gh, f, so.sort(f, CFG), False, print)
+    so.outside_note(gh, f, {"why": "test is red", "bucket": "fix"}, False, print)
+    for c in gh.calls:
+        text = re.sub(r"<!--.*?-->", "", c[2]["body"], flags=re.S)
+        assert "night shift" not in text.lower()
+
+
+def test_a_welcome_posted_minutes_ago_counts_before_the_log_has_it():
+    # CodeRabbit on bite 424: the manager logs posts only after 15 minutes, so the live comment is checked too
+    f = facts(ours=False, author="someone", files=[{"filename": ".github/workflows/x.yml"}])
+    hello = [{"id": 1, "user": {"login": "github-actions[bot]", "type": "Bot"},
+              "body": "<!-- welcome:first-pr -->\nThanks for your first pull request!"}]
+    gh = GH({}, comments={f["pr"]: hello})
+    assert not so.outside_hello(gh, f, so.sort(f, CFG), False, print)
+    # ... but only the welcome bot's own: anyone can paste the marker into a comment
+    fake = [{"id": 2, "user": {"login": "someone", "type": "User"}, "body": "<!-- welcome:first-pr -->"}]
+    assert so.outside_hello(GH({}, comments={f["pr"]: fake}), f, so.sort(f, CFG), False, print)

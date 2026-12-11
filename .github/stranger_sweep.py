@@ -39,7 +39,8 @@ spec.loader.exec_module(cd)
 OWNER = "connabyss"
 HOME = "connabyss/bite"
 TITLE = "Stranger sweep: what a newcomer would trip on"  # its old daily issue, now retired (see report())
-BOARD_TITLE = "Front desk: who's waiting on us"  # front_desk.py's board: the sweep is a folded comment under it
+BOARD_TITLE = "Robot manager: who's waiting on us"  # front_desk.py's board: the sweep is a folded comment under it
+BOARD_TITLES = {BOARD_TITLE, "Front desk: who's waiting on us"}  # its name before 12-11 (renamed on the next write)
 BOARD_MARK = "<!-- front-desk -->"
 MARK = "<!-- stranger-sweep -->"
 SKIP_REPOS = {"coroner"}  # private and inactive (see copy-desk notes); public check below skips private anyway
@@ -47,7 +48,7 @@ SKIP_REPOS = {"coroner"}  # private and inactive (see copy-desk notes); public c
 ROBOTS = {"github-actions[bot]", "night-clerk-bite[bot]", "connabyss-bots[bot]"}
 # robot issues that are logs or games by design, not "something needs fixing"
 LOGS = ("Night shift report", "Fresh Catch", "The Night Ledger", "Hunting a(13)", TITLE,
-        "Front desk: who's waiting on us")
+        "Front desk: who's waiting on us", "Robot manager: who's waiting on us")
 STALE_HOURS = 24
 
 PINNED = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
@@ -235,7 +236,7 @@ class Sweep(cd.GitHub):
     def board(self):
         """The Front desk board issue (front_desk.py keeps it, closed, as the one place CH looks)."""
         found = [i for i in self.pages(f"/repos/{HOME}/issues?state=all&creator=github-actions%5Bbot%5D")
-                 if i.get("title") == BOARD_TITLE and not i.get("pull_request") and BOARD_MARK in (i.get("body") or "")]
+                 if i.get("title") in BOARD_TITLES and not i.get("pull_request") and BOARD_MARK in (i.get("body") or "")]
         return min(found, key=lambda i: i["number"]) if found else None
 
     def section(self, board):

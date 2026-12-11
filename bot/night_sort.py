@@ -385,6 +385,41 @@ def plain_why(why):
     return re.sub(r"^outside contributor[,:]\s*", "", why)
 
 
+# The robot team's shared rules (bite .github/team.py; copied here because the PC runs only bot/): a newcomer's pull
+# request gets at most BUDGET comments from our robots, and a robot reads the team log before it posts.
+BUDGET = 2
+OUR_ROBOTS = {"github-actions[bot]", "night-clerk-bite[bot]", "connabyss-bots[bot]"}
+
+
+def robot_count(comments):
+    return sum(1 for c in comments if ((c.get("user") or {}).get("login") or "") in OUR_ROBOTS)
+
+
+def team_log(gh, repo="connabyss/bite"):
+    """The team log's rows (log.jsonl on bite's `team` branch), or [] when it can't be read."""
+    import base64
+    try:
+        cur = gh.get(f"/repos/{repo}/contents/log.jsonl?ref=team") or {}
+        text = base64.b64decode(cur.get("content") or "").decode("utf-8")
+    except (OSError, ValueError, urllib.error.URLError):
+        return []
+    rows = []
+    for ln in text.splitlines():
+        try:
+            rows.append(json.loads(ln))
+        except ValueError:
+            continue
+    return rows
+
+
+def greeted(rows, repo, pr, hours=24, now=None):
+    """Another robot already said hello on this pull request lately (the welcome bot's first-PR hello)."""
+    now = now or datetime.now(timezone.utc)
+    since = (now - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return any(r.get("repo") == repo and r.get("item") == pr and r.get("kind") == "welcome"
+               and r.get("when", "") >= since for r in rows)
+
+
 def outside_note(gh, f, verdict, dry_run, log, stopped=lambda: False):
     """One comment on an outside pull request that needs its author, edited in place; never twice for one commit."""
     repo, pr = f["repo"], f["pr"]
@@ -395,11 +430,11 @@ def outside_note(gh, f, verdict, dry_run, log, stopped=lambda: False):
                  "leave one reply here saying what you fixed and why you skipped any: the reply is what counts, a "
                  "push alone doesn't.")
     why = plain_why(verdict["why"])
-    body = (f"Hi @{f['author']}! Quick heads-up from the maintainer's night shift bot: {why} on "
+    body = (f"Hi @{f['author']}! Quick heads-up from the bot that sorts the maintainer's pull requests: {why} on "
             f"`{f['sha'][:7]}`. Nothing is merged while that's open. Once it's sorted, a person reviews it.{notes}\n\n"
             f"<sub>Plain code on the maintainer's PC, no AI judging your code.</sub>\n\n{SORT_MARK} {f['sha']}")
-    mine = [c for c in gh.pages(f"/repos/{repo}/issues/{pr}/comments") if SORT_MARK in (c.get("body") or "")
-            and (c.get("user") or {}).get("type") == "Bot"]
+    talk = gh.pages(f"/repos/{repo}/issues/{pr}/comments")
+    mine = [c for c in talk if SORT_MARK in (c.get("body") or "") and (c.get("user") or {}).get("type") == "Bot"]
     if mine and f["sha"] in mine[-1]["body"] and why in mine[-1]["body"]:
         return False
     if dry_run:
@@ -438,7 +473,13 @@ def outside_hello(gh, f, verdict, dry_run, log, stopped=lambda: False):
         return False
     repo, pr = f["repo"], f["pr"]
     mark = f"{HELLO_MARK} {verdict['kind']}"
-    if any(mark in (c.get("body") or "") for c in gh.pages(f"/repos/{repo}/issues/{pr}/comments")):
+    talk = gh.pages(f"/repos/{repo}/issues/{pr}/comments")
+    if any(mark in (c.get("body") or "") for c in talk):
+        return False
+    welcomed = any("<!-- welcome:first-pr -->" in (c.get("body") or "")  # live, before the log has it; only the
+                   and (c.get("user") or {}).get("login") == "github-actions[bot]" for c in talk)  # welcome bot's own
+    if welcomed or robot_count(talk) >= BUDGET or greeted(team_log(gh), repo, pr):  # bite 413: two hellos in 25 min
+        log(f"night shift: {repo}#{pr} was already greeted or has {BUDGET} robot comments, so no holding reply")
         return False
     if dry_run:
         log(f"night shift (dry run): would post a holding reply on {repo}#{pr}: {verdict['why']}")
@@ -446,8 +487,8 @@ def outside_hello(gh, f, verdict, dry_run, log, stopped=lambda: False):
     if stopped():
         return False
     gh.call("POST", f"/repos/{repo}/issues/{pr}/comments",
-            {"body": f"Hi @{f['author']}! {text}\n\n<sub>The maintainer's night shift bot: plain code, no AI judging "
-                     f"your code.</sub>\n\n{mark}"})
+            {"body": f"Hi @{f['author']}! {text}\n\n<sub>The bot that sorts the maintainer's pull requests: plain "
+                     f"code, no AI judging your code.</sub>\n\n{mark}"})
     log(f"night shift: holding reply on {repo}#{pr} ({verdict['why']})")
     return True
 

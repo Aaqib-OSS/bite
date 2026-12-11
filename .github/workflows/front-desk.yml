@@ -1,11 +1,14 @@
-name: Front desk
+name: Robot manager
 
-# Every 10 minutes, look at all of CH's public repos for a person waiting on a reply, red or stuck CI, robot
+# The robot manager (it grew out of the front desk). Every 10 minutes, look at all of CH's public repos for a person waiting on a reply, red or stuck CI, robot
 # issues a stranger would trip on and bot slips (.github/front_desk.py), and keep ONE closed issue here
 # up to date, edited in place. A person waiting 10 minutes wakes the check-in by a comment on the open
 # "Front desk doorbell" pull request (none open = log only). While the Stranger sweep (folded under the board)
 # lists something, it re-checks that too, so a fixed post clears in minutes. Plain code, no AI, no key: $0 on a public repo.
 # It only runs main's own copy of the scripts and never checks out or runs anyone's code.
+# Once an hour it also reads every robot post for mistakes (.github/team.py) and adds them to the team log on the
+# `team` branch. Once a day after 10 PM New York time it may send CH one note, only when something is his to do;
+# until the repository variable MANAGER_PING is true that note only shows on the board (practice).
 # Off switch: set the repository variable FRONT_DESK_OFF to true.
 on:
   schedule:
@@ -38,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15     # a cold cache reads every item once; the script stops reading waits after 4 minutes
     permissions:
-      contents: read        # the scripts, other repos' workflow files
+      contents: write       # the team log on the `team` branch (also reads the scripts, other repos' workflow files)
       issues: write         # the board and the Stranger sweep comment under it
       pull-requests: write  # ring on the doorbell pull request
       discussions: read     # who's waiting in Discussions
@@ -77,6 +80,7 @@ jobs:
           FIX_TOKEN: ${{ steps.app.outputs.token }}
           NUDGE_TOKEN: ${{ steps.nudge.outputs.token }}
           FRONT_DESK_RING: ${{ vars.FRONT_DESK_RING }}  # probation until set to true: logs "would have rung" only
+          MANAGER_PING: ${{ vars.MANAGER_PING }}  # practice until set to true: tonight's note only shows on the board
         # the hourly cron or a hand start asks for the full pass; the script also runs one when the last was an hour ago
         run: python3 .github/front_desk.py ${{ (github.event.schedule == '5 * * * *' || (github.event_name == 'workflow_dispatch' && inputs.full)) && '--full' || '' }}
 

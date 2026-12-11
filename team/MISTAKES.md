@@ -1,0 +1,22 @@
+# Robot mistakes, and the rules they taught
+
+CH's projects run on about 45 small robots (GitHub Actions jobs and one script on the maintainer's PC). When one of
+them says something wrong, confusing or pointless where a stranger can read it, it goes here: what a stranger saw,
+the rule it taught every robot, and the check that now catches it. The robot manager (`.github/front_desk.py`) runs
+these checks on every robot post once an hour, using the shared rules in `.github/team.py`.
+
+Each check names the test that proves it works. `tests/test_team.py` fails if a named test doesn't exist.
+
+| Date | What a stranger saw | Rule | Checked by |
+|---|---|---|---|
+| 2026-12-11 | Words that only make sense to us: "slip found today", "a permanent gene", "the pen's wobble", "Open a Siege issue" ([trawl PR 160](https://github.com/connabyss/trawl/pull/160)). CH caught it. | Say what it does in plain words. An in-house name gets a few words of context in the same sentence. | `test_in_house_words_need_a_few_words_of_context`, `test_the_notes_to_newcomers_use_no_in_house_words` |
+| 2026-12-11 | A blank bot comment: Night Clerk "cleared" its old note by editing it down to a hidden marker ([connabyss PR 110](https://github.com/connabyss/connabyss/pull/110)). CH caught it. | A robot with nothing left to say deletes its comment. It never leaves a blank one up. | `test_a_blank_robot_comment_is_a_mistake`, `test_a_card_with_nothing_left_is_deleted_not_left_blank` |
+| 2026-12-11 | A retired note left up: an old "ledger entry" sat above the new note after that job was turned off ([past-forever PR 191](https://github.com/connabyss/past-forever/pull/191)). | Turning a job off also cleans up what it already wrote. | `test_every_job_shares_one_card_per_pull_request` |
+| 2026-12-11 | A sentence cut off with "...." in a note about a pull request ([connabyss PR 110](https://github.com/connabyss/connabyss/pull/110)). | Never cut a sentence short: keep it whole or leave it out. | `test_a_sentence_cut_off_is_a_mistake` |
+| 2026-12-11 | An empty field inside a sentence: "the scheduled workflow ..., which welcome keeper." ([past-forever issue 179](https://github.com/connabyss/past-forever/issues/179)). | A missing value drops the clause. It never leaves a hole in the sentence. | `test_an_empty_field_and_a_raw_label_are_mistakes` |
+| 2026-12-11 | A raw label in a sentence: "Quick heads-up ...: outside contributor: test ... is red" ([bite PR 414](https://github.com/connabyss/bite/pull/414)). | Labels are for the robot's own sorting. Strangers read sentences. | `test_an_empty_field_and_a_raw_label_are_mistakes` |
+| 2026-12-11 | The same post again: the same loop `x = 2; x = x ^ x` sent three nights in a row ([past-forever issues 142](https://github.com/connabyss/past-forever/issues/142), [160](https://github.com/connabyss/past-forever/issues/160), [165](https://github.com/connabyss/past-forever/issues/165)). | A robot checks what it already said before it says it again. | `test_the_same_words_twice_on_one_item_is_a_repeat` |
+| 2026-12-11 | A ping that buzzed CH's phone to say "Nothing needs you tonight" ([bite issue 380](https://github.com/connabyss/bite/issues/380)). | Only the robot manager notifies CH, at most once a day, and a night with nothing for him sends nothing. | `test_a_night_with_nothing_for_ch_sends_nothing`, `test_the_manager_notes_ch_once_a_day_after_10_pm_and_only_when_hes_needed` |
+| 2026-12-11 | Two greetings within 25 minutes on a newcomer's first pull request, in two different voices ([bite PR 413](https://github.com/connabyss/bite/pull/413)). | A newcomer's pull request gets at most 2 comments from our robots, and a robot reads the team log before it says hello. | `test_a_strangers_pull_request_gets_at_most_two_robot_comments`, `test_a_newcomers_pr_with_two_robot_comments_gets_no_third`, `test_a_newcomer_the_welcome_bot_already_greeted_gets_no_second_hello` |
+| 2026-12-11 | A notice that told CH "opened as you" on someone else's pull request ([connabyss PR 88](https://github.com/connabyss/connabyss/pull/88)). | A default never makes a claim about a person. Read who really opened it. | `test_bot_comment_slips` |
+| 2026-12-11 | A thank-you that still offered an issue someone else had already finished ([bite PR 417](https://github.com/connabyss/bite/pull/417)). | Check an issue is still open and unclaimed before offering it. | `test_welcome_posts_offering_closed_issues_are_flagged` |

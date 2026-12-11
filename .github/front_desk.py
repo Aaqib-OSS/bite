@@ -1,5 +1,14 @@
-"""Front desk: every 10 minutes, look at all of CH's public repos the way a stranger waiting on us would. Plain
-code, no AI, no key, $0 (Actions minutes are free on public repos).
+"""The robot manager (it grew out of the front desk): every 10 minutes, look at all of CH's public repos the way a
+stranger waiting on us would, and once an hour read every robot post from the last day for mistakes. Plain code, no
+AI, no key, $0 (Actions minutes are free on public repos).
+
+It is the only robot meant to notify CH: at most once a day, after 10 PM New York time, and only when something on
+the board is his to do. A night with nothing for him sends nothing. Until the repository variable MANAGER_PING is
+true it practices: the note is written into the board under "Tonight's note" and nobody is notified.
+
+Every hour it also checks each robot post with the shared rules in team.py (blank posts, cut-off sentences, empty
+fields, raw labels, in-house words, repeats, more than team.BUDGET robot comments on a stranger's pull request) and
+writes what it saw to the team log (team.py: log.jsonl on the `team` branch), which robots read before they post.
 
 CH caught about ten slips himself on 12-11, the worst a stranger's post (bite issue 392) sitting unanswered for
 hours. This keeps ONE closed issue in connabyss/bite (off the open list), edited in place (edits notify nobody):
@@ -45,10 +54,17 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("copy_desk", HERE / "copy_desk.py")
 cd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cd)
+_spec = importlib.util.spec_from_file_location("team", HERE / "team.py")
+team = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(team)
 
 OWNER = "connabyss"
 HOME = "connabyss/bite"
-TITLE = "Front desk: who's waiting on us"
+TITLE = "Robot manager: who's waiting on us"
+OLD_TITLES = {"Front desk: who's waiting on us"}  # the board's name before 12-11; renamed on the next write
+NOTE_MARK = "<!-- manager-note -->"
+NOTE_BY = "github-actions[bot]"  # the job token posts the note; a marker from anyone else proves nothing
+NOTE_HOUR = 22  # 10 PM in New York: CH gets off work then (12-09)
 DOORBELL_TITLE = "Front desk doorbell"
 MARK = "<!-- front-desk -->"
 RING_MARK = "<!-- front-desk-ring -->"
@@ -104,7 +120,7 @@ def robot_opened(item, now):
     itself is left out."""
     who = (item.get("user") or {}).get("login")
     return (is_bot(who) and not item.get("pull_request") and item.get("state") == "open"
-            and item.get("title") != TITLE and item.get("title") not in QUIET_TITLES and minutes(now, parse(item["created_at"])) <= RING_WITHIN_HOURS * 60)
+            and item.get("title") != TITLE and item.get("title") not in OLD_TITLES and item.get("title") not in QUIET_TITLES and minutes(now, parse(item["created_at"])) <= RING_WITHIN_HOURS * 60)
 
 
 def last_word(posts, closed=False, closed_at=None, close_answers=True):
@@ -241,8 +257,8 @@ def pings_ch(body):
 
 
 def expected_ping(body):
-    """The one ping CH asked for: the night shift's daily "where you're needed" note."""
-    return "[night shift]" in (body or "")
+    """The one daily ping CH asked for: the manager's note (and, until it takes over, the night shift's)."""
+    return "[night shift]" in (body or "") or NOTE_MARK in (body or "")
 
 
 def minutes(now, then):
@@ -283,7 +299,7 @@ def to_ring(waiting, rung, now):
     return ring, new
 
 
-BOARD_SEARCH = (f"https://github.com/{HOME}/issues?q=" + "is%3Aissue+in%3Atitle+%22Front+desk%22")  # finds it closed too
+BOARD_SEARCH = (f"https://github.com/{HOME}/issues?q=" + "is%3Aissue+in%3Atitle+%22Robot+manager%22")  # finds it closed too
 STAMP_RE = r"Board as of \d{4}-\d\d-\d\d \d\d:\d\d UTC"  # the stamp only, never the hidden state after it
 SHOWN = 5  # rows in the board's table; the rest fold away (CH 12-11, on the first 27-row board: "goddamn lol")
 ORDER = ("waiting", "older", "ci", "robots", "overdue", "slips")  # people first (CH 12-11: a stranger waiting
@@ -300,6 +316,57 @@ def ch_load(asks):
     who = ", ".join(f"{r} {n}" for r, n in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))
     return (f"Robots that pinged or assigned CH in the last day: {len(asks)} ({who}). The goal is just the one "
             "daily night shift ping.")
+
+
+def plural(verb_phrase, n):
+    """'uses words ...' for one post, 'use words ...' for several ('is blank' -> 'are blank', 'has' -> 'have')."""
+    if n == 1:
+        return verb_phrase
+    first, _sp, rest = verb_phrase.partition(" ")
+    first = {"is": "are", "has": "have", "cuts": "cut", "uses": "use"}.get(first, first)
+    return f"{first} {rest}".strip()
+
+
+def new_york(now):
+    """now in New York time. A fixed UTC-5 where the time zone data is missing (some Windows Pythons)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return now.astimezone(ZoneInfo("America/New_York"))
+    except Exception:  # ZoneInfoNotFoundError, or no zoneinfo at all
+        return now.astimezone(timezone(timedelta(hours=-5)))
+
+
+def note_due(now, last_day):
+    """(due, day): the manager's note is due once a day, on the first full pass from NOTE_HOUR New York time on."""
+    ny = new_york(now)
+    day = ny.date().isoformat()
+    return ny.hour >= NOTE_HOUR and last_day != day, day
+
+
+def for_ch(rows):
+    """Board rows whose owner is CH: the only things the daily note may bring him."""
+    out = []
+    for key in ORDER:
+        for label, url, text in rows.get(key, []):
+            what, owner = split_owner(text)
+            if re.search(r"\bCH\b", owner):
+                out.append((label, url, what))
+    return out
+
+
+def daily_note(rows, board_url):
+    """The one daily note to CH, or None when nothing is his to do (a night with nothing sends nothing, 12-11)."""
+    mine = for_ch(rows)
+    if not mine:
+        return None
+    n = len(mine)
+    lines = [NOTE_MARK, f"@{OWNER}, {'one thing needs' if n == 1 else f'{n} things need'} you tonight. "
+             "Everything else on the board, the robots and Claude are handling.", ""]
+    lines += [f"- [{label}]({url}): {what}" for label, url, what in mine[:5]]
+    if n > 5:
+        lines.append(f"- and {n - 5} more on the board")
+    lines += ["", f"The full board: {board_url}"]
+    return "\n".join(lines)
 
 
 def cell(text):
@@ -322,8 +389,8 @@ def render(rows, state, now, errors=()):
     fixed, load = rows.get("fixed", []), rows.get("load", [])
     every = [r for key in ORDER for r in rows.get(key, [])]
     stamp = now.strftime("%Y-%m-%d %H:%M UTC")
-    lines = [MARK, "**Front desk** checks CH's public repos every 10 minutes for anyone waiting on a reply from us, "
-             "and for red checks. It's a plain script, no AI.", ""]
+    lines = [MARK, "**Robot manager** checks CH's public repos every 10 minutes for anyone waiting on a reply from us "
+             "and for red checks, and reads every robot post once an hour for mistakes. It's a plain script, no AI.", ""]
     if not every:
         lines += ["**All quiet.** Nobody's waiting on us and every check is green.", ""]
     else:
@@ -354,6 +421,11 @@ def render(rows, state, now, errors=()):
         lines += [f"- [{label}]({url}): {text}" + (f" ({n} times)" if n > 1 else "")
                   for (label, url), (text, n) in once.items()] + ["", "</details>", ""]
     lines += [ch_load(load), ""]
+    practice = (state or {}).get("practice_note")
+    if practice:  # until MANAGER_PING is on, tonight's note is shown here instead of sent
+        shown = practice.replace(NOTE_MARK, "").replace(f"@{OWNER}", OWNER).strip()
+        lines += ["<details><summary>Tonight's note to CH (practice: not sent yet)</summary>", "", shown, "",
+                  "</details>", ""]
     # plain lines, not <sub>: GitHub sets sub's line height to 0, so a wrapped one overprints itself on a phone
     lines += [f"Board as of {stamp}. It changes only when the list does. "
               "[Source](https://github.com/connabyss/bite/blob/main/.github/front_desk.py)"]
@@ -381,6 +453,7 @@ class Desk(cd.GitHub):
         self.errors, self.stale = [], set()
         self.fixed = []      # (label, url, what) it fixed itself this pass
         self.ch_asks = []    # (robot, url) each time a robot pinged CH in the last day
+        self.team_rows = []  # robot posts seen this pass, for the team log
 
     def graphql(self, query, **variables):
         got = self.call("POST", "/graphql", {"query": query, "variables": variables}) or {}
@@ -554,7 +627,7 @@ class Desk(cd.GitHub):
             label, url = f"{name} PR {n}", item["html_url"]
             if waiting:
                 rows.append((label, url, f"{author}'s checks are waiting for a maintainer to approve the run "
-                             "(Actions tab: Approve and run). Owner: check-in"))
+                             "(Actions tab: Approve and run). Owner: CH (only a maintainer can approve it)"))
             if bad:
                 whose = "check-in" if author in ANSWERERS or is_bot(author) else f"{author}, with a hint from check-in"
                 rows.append((label, url, "red check" + ("s" if len(bad) > 1 else "") + ": " + ", ".join(bad[:4])
@@ -668,6 +741,10 @@ class Desk(cd.GitHub):
             if ((i.get("user") or {}).get("login") in ROBOTS and i.get("created_at", "") >= day_ago
                     and OWNER in [a.get("login") for a in i.get("assignees") or []]):
                 self.ch_asks.append((i["user"]["login"], i["html_url"]))
+            # an issue assigned to CH that says why only he can act is his to do: the daily note brings it
+            if OWNER in [a.get("login") for a in i.get("assignees") or []] and WHY_CH.search(i.get("body") or ""):
+                rows.append((label, i["html_url"], f"\"{i['title'][:60]}\" is assigned to CH and says only he can "
+                             "do it. Owner: CH"))
             for flag in robot_issue_flags(i):
                 if flag.startswith("is offered to strangers") and fixer:
                     names = [lb["name"] for lb in i.get("labels") or [] if lb["name"].lower() in STARTER_LABELS]
@@ -684,6 +761,8 @@ class Desk(cd.GitHub):
 
     def slips(self, repos, now):
         rows, pings = [], {}
+        posts, on_items = [], {}  # for repeats and the comment budget: what our robots said, and where
+        mistakes = {}  # (robot, problem) -> [(when, link, detail)]: one row each, not one per post
         since = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         settle = now - timedelta(minutes=15)  # give Copy Desk its few seconds, and then some
         for r in repos:
@@ -704,23 +783,68 @@ class Desk(cd.GitHub):
                 for flag in bot_comment_flags(login, body, author):
                     rows.append((f"{r['name']} {num}, {login}'s comment", c["html_url"], f"{flag}. Owner: check-in "
                                  "(fix the robot's wording)"))
+                if login in team.OUR_ROBOTS:
+                    self.team_rows.append(team.row(login, repo, num, body, c["html_url"], c["created_at"]))
+                    posts.append((login, f"{repo}#{num}", body, c["html_url"]))
+                    on_items.setdefault((repo, int(num)), c["html_url"].split("#")[0])
+                    for problem in team.lint(login, body):
+                        what, _sep, detail = problem.partition(": ")
+                        mistakes.setdefault((login, what), []).append((c["created_at"], c["html_url"], detail))
                 # CodeRabbit is someone else's robot: its @mentions aren't ours to move into the nightly ping
                 if is_bot(login) and login not in OUTSIDE_ROBOTS and pings_ch(body):
                     self.ch_asks.append((login, c["html_url"]))
                     if not expected_ping(body):
                         pings.setdefault(login, []).append((c["created_at"], c["html_url"]))
+        for (login, what), got in sorted(mistakes.items()):
+            when, link, detail = max(got)
+            n = len(got)
+            rows.append((f"{login.replace('[bot]', '')} posts", link,
+                         f"{n} post{'' if n == 1 else 's'} in the last day {plural(what, n)}"
+                         + (f" (newest: {detail})" if detail else "")
+                         + ". Owner: check-in (fix the robot that wrote it; see team/MISTAKES.md)"))
+        for robot, item, link in team.repeats(posts):
+            rows.append((f"{item.split('/')[1]}, {robot.replace('[bot]', '')} said it twice", link,
+                         "the same robot posted the same words twice on one item. Owner: check-in (fix the robot)"))
+        rows += self.budget(on_items)
         # one row per robot, not one per ping: the first live board had 20 rows of the same Night Clerk ping
         for login, got in sorted(pings.items()):
             newest = max(got)[1]
             rows.append((f"{login.replace('[bot]', '')} pings", newest, f"this robot pinged CH {len(got)} time"
-                         f"{'' if len(got) == 1 else 's'} in the last day outside the one daily night shift ping "
+                         f"{'' if len(got) == 1 else 's'} in the last day outside the one daily note to CH "
                          "(newest linked): send those to that ping instead. Owner: check-in"))
+        return rows
+
+    def sent_today(self, number, day):
+        """True when a manager note is already on the board for this New York day (its board update may have
+        failed after the send)."""
+        # only tonight's comments (GitHub lists oldest first, so a long board would hide them past a page cap), only
+        # the manager's own (anyone can comment on the board), and a cut-off list raises: that's "can't tell"
+        start = datetime.fromisoformat(day).replace(tzinfo=new_york(datetime.now(timezone.utc)).tzinfo)
+        since = start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return any(NOTE_MARK in (c.get("body") or "") and (c.get("user") or {}).get("login") == NOTE_BY
+                   and new_york(parse(c["created_at"])).date().isoformat() == day
+                   for c in self.pages(f"/repos/{HOME}/issues/{number}/comments?since={since}", strict=True))
+
+    def budget(self, on_items, cap=15):
+        """A stranger's pull request with more than team.BUDGET comments from our robots (CodeRabbit doesn't count)."""
+        rows = []
+        for (repo, num), url in list(on_items.items())[:cap]:
+            item = self.issue_at(repo, num) or {}
+            if not item.get("pull_request") or not is_outside(item.get("user")):
+                continue
+            got = self.safely(f"{repo} {num} comments", lambda: self.pages(f"/repos/{repo}/issues/{num}/comments"), [])
+            extra = team.over_budget(got)
+            if extra:
+                n = len(team.our_comments(got))
+                rows.append((f"{repo.split('/')[1]} {num}, too many robot comments", url,
+                             f"{n} comments from our robots on a newcomer's pull request; the most is {team.BUDGET}. "
+                             "Owner: check-in (fold them into one, and fix the robot that added the extra)"))
         return rows
 
     # ---- the board ----
     def board_issue(self):
         found = [i for i in self.pages(f"/repos/{HOME}/issues?state=all&creator=github-actions%5Bbot%5D")
-                 if i.get("title") == TITLE and not i.get("pull_request") and MARK in (i.get("body") or "")]
+                 if (i.get("title") == TITLE or i.get("title") in OLD_TITLES) and not i.get("pull_request") and MARK in (i.get("body") or "")]
         return min(found, key=lambda i: i["number"]) if found else None
 
     def doorbell(self):
@@ -740,7 +864,7 @@ class Desk(cd.GitHub):
                         None)
 
 
-def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None):
+def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None, ping_on=False, preview=False):
     now = now or datetime.now(timezone.utc)
     issue = desk.safely("board issue", desk.board_issue, False)  # False: the lookup failed; None: no board yet
     found = STATE_RE.findall((issue or {}).get("body") or "")
@@ -753,6 +877,7 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None):
     full = full or any(state.get("slow", {}).get(k) for k in ("main", "robots", "slips"))
     last_full = state.get("last_full")  # the chain starts quick passes; an hour since the last full one makes this one full
     full = full or not last_full or minutes(now, parse(last_full)) >= 60
+    full = full or bool(state.get("note_retry"))  # tonight's note couldn't go out last pass: try again now
     waiting, cache = desk.waiting(now, state.get("cache", {})) if repos else ({}, {})
     waiting.update(desk.discussions_waiting(repos, now))
     ordered = sorted(waiting.items(), key=lambda kv: kv[1][1])  # longest wait first
@@ -798,7 +923,37 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None):
     fixed += [[*f, now.strftime("%Y-%m-%dT%H:%M:%SZ")] for f in desk.fixed]
     rows["fixed"] = [(f[0], f[1], f[2]) for f in fixed]
     rows["load"] = [tuple(a) for a in slow.get("load", [])]
-    new_state = {"cache": cache, "rung": rung, "fixed": fixed, "crons": crons,
+    board_url = (issue or {}).get("html_url") or BOARD_SEARCH
+    note_state = {k: state[k] for k in ("noted", "practice_note", "note_retry") if state.get(k)}
+    if full and not dry and desk.team_rows:
+        added = desk.safely("team log", lambda: team.append(desk, desk.team_rows, now), 0)
+        print(f"team log: +{added}")
+    due, day = note_due(now, state.get("noted"))
+    if preview:
+        print(daily_note(rows, board_url) or "No note tonight: nothing on the board is CH's to do.")
+    if full and due and not dry:
+        note = daily_note(rows, board_url)
+        note_state = {"noted": day}
+        if not note and desk.errors:  # a failed read may have hidden the one thing for CH: look again next pass
+            note_state = {"note_retry": True}
+            print("manager: some reads failed, so tonight's note waits for a full read")
+        elif not note:
+            print("manager: nothing for CH tonight, so no note")
+        elif ping_on and issue and (sent := desk.safely("sent today", lambda: desk.sent_today(issue["number"], day),
+                                                        None)) is not False:
+            if sent is None:  # couldn't tell: try again next pass rather than risk a second note
+                note_state = {"note_retry": True}
+            print("manager: tonight's note was already sent" if sent else "manager: couldn't check the board; next pass")
+        elif ping_on and issue:
+            if desk.safely("note", lambda: desk.call("POST", f"/repos/{HOME}/issues/{issue['number']}/comments",
+                                                     {"body": note}) or True, False):
+                print("manager: sent tonight's note")
+            else:
+                note_state = {"note_retry": True}  # try again next pass
+        else:
+            note_state["practice_note"] = note.replace(f"@{OWNER}", OWNER)  # never a live mention, even hidden
+            print("manager (practice, MANAGER_PING is not true): would have sent\n" + note)
+    new_state = {**note_state, "cache": cache, "rung": rung, "fixed": fixed, "crons": crons,
                  "last_full": now.strftime("%Y-%m-%dT%H:%M:%SZ") if full else last_full,
                  "slow": {k: [list(r) for r in v] for k, v in slow.items()}}
     body = render(rows, new_state, now, desk.errors)
@@ -816,8 +971,8 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None):
         if same_board(old, body):  # only the hidden state moved: keep the old stamp, so it says when the list did
             stamp = re.search(STAMP_RE, old)
             body = re.sub(STAMP_RE, lambda _m: stamp.group(0), body, count=1) if stamp else body
-        if body != old or issue.get("state") != "closed":
-            desk.call("PATCH", f"/repos/{HOME}/issues/{issue['number']}", {"body": body, "state": "closed"})
+        if body != old or issue.get("state") != "closed" or issue.get("title") != TITLE:
+            desk.call("PATCH", f"/repos/{HOME}/issues/{issue['number']}", {"title": TITLE, "body": body, "state": "closed"})
     else:  # a closed issue: off the repo's open list, so strangers don't land on it, but one link away for us
         made = desk.call("POST", f"/repos/{HOME}/issues", {"title": TITLE, "body": body}) or {}
         if made.get("number"):
@@ -830,6 +985,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--full", action="store_true", help="also the hourly checks (main CI, robot issues, slips)")
     ap.add_argument("--dry", action="store_true", help="print the board, write nothing")
+    ap.add_argument("--note", action="store_true", help="also print what tonight's note to CH would say")
     a = ap.parse_args(argv)
     fix = os.environ.get("FIX_TOKEN")  # the bots app's token: write on the repos it's installed on
     own, other = os.environ.get("GITHUB_TOKEN"), os.environ.get("NUDGE_TOKEN")  # NUDGE: the app with actions write
@@ -844,7 +1000,8 @@ def main(argv=None):
         return True
 
     run(Desk(own), a.full, a.dry, fixer=cd.GitHub(fix, HOME) if fix else None,
-        ring_on=os.environ.get("FRONT_DESK_RING") == "true", nudge=nudge)
+        ring_on=os.environ.get("FRONT_DESK_RING") == "true", nudge=nudge,
+        ping_on=os.environ.get("MANAGER_PING") == "true", preview=a.note)
     return 0
 
 
