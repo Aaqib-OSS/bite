@@ -2,7 +2,7 @@
 code, no AI, no key, $0 (Actions minutes are free on public repos).
 
 CH caught about ten slips himself on 12-11, the worst a stranger's post (bite issue 392) sitting unanswered for
-hours. This keeps ONE always-open issue in connabyss/bite, edited in place (edits notify nobody), listing:
+hours. This keeps ONE closed issue in connabyss/bite (off the open list), edited in place (edits notify nobody):
 
 - waiting: an issue, pull request or Discussion (open or closed, updated in the last week) where a person from
   outside spoke last and no person on our side has answered since. A bot's hello doesn't count as an answer.
@@ -62,6 +62,7 @@ FUSE_MINUTES = 10      # a stranger waiting this long rings the doorbell
 REMIND_MINUTES = 120   # ... and rings once more if still waiting this long
 LOOKBACK_DAYS = 7      # only items touched this recently
 CLOSED_DAYS = 2        # on a closed item, a wait that started this long before the close is history
+CLOSED_SHOWN_HOURS = 24  # and a closed item drops off the board this long after its close (no five-day-old merges)
 RING_WITHIN_HOURS = 24  # an older wait is on the board but doesn't wake anyone (the check-in's daily look has it)
 # a short "thanks!" after we closed it needs no answer
 THANKS = re.compile(r"(?i)^\W*(thanks?( you)?|thx|ty|cheers|awesome|great|nice|perfect|lgtm|done|merged)\b.{0,60}$",
@@ -120,6 +121,51 @@ def last_word(posts, closed=False, closed_at=None):
     if who and closed and closed_at and at < closed_at - timedelta(days=CLOSED_DAYS):
         return None
     return (who, at, bot_after) if who else None
+
+
+def long_closed(closed_at, waiting_since, now):
+    """True once a closed item has been closed CLOSED_SHOWN_HOURS and its wait is that old too: history by then.
+    The first pass (12-11) listed 16 merged pull requests from up to 5 days back, which nobody can act on now. A
+    fresh question on an old closed thread is still a person waiting, so it stays (and can ring)."""
+    return (bool(closed_at) and minutes(now, parse(closed_at)) > CLOSED_SHOWN_HOURS * 60
+            and minutes(now, waiting_since) > CLOSED_SHOWN_HOURS * 60)
+
+
+def _field(spec, lo, hi):
+    """The values one cron field allows: *, */n, a-b, a,b,c and a-b/n."""
+    out = set()
+    for part in spec.split(","):
+        rng, _, step = part.partition("/")
+        a, b = (lo, hi) if rng == "*" else (int(rng.split("-")[0]), int(rng.split("-")[-1]))
+        out.update(range(a, b + 1, int(step) if step else 1))
+    return out
+
+
+def cron_gap(crons):
+    """Minutes between runs of a schedule, the longest gap in a day (minute and hour fields), or a week when it only
+    runs on some weekdays. None when it can't be read or runs on some days of the month (no call on those)."""
+    try:
+        fires = set()
+        weekly = False
+        for c in crons:
+            mi, ho, dom, mo, dow = c.split()
+            if dom != "*" or mo != "*":  # monthly or yearly: too rare to call late from here
+                return None
+            weekly |= dow != "*"
+            fires |= {h * 60 + m for h in _field(ho, 0, 23) for m in _field(mi, 0, 59)}
+    except (ValueError, IndexError):
+        return None
+    if not fires:
+        return None
+    if weekly:
+        return 7 * 1440
+    f = sorted(fires)
+    return max(b - a for a, b in zip(f, f[1:] + [f[0] + 1440]))
+
+
+CRON_RE = re.compile(r"""^\s*-\s*cron:\s*["']([^"']+)["']""", re.M)
+DRY_RE = re.compile(r"(?i)\bdry[ _-]?run\b|\bdry:")
+OVERDUE_MIN_MINUTES = 180  # under this, GitHub's ordinary cron lateness is no news
 
 
 def raw_body(body):
@@ -212,52 +258,85 @@ def to_ring(waiting, rung, now):
             ring.append(item)
             times = times + [now.strftime("%Y-%m-%dT%H:%M:%SZ")]
         new[key] = times
+    # a wait that left the board (closed a day ago) keeps its ring history for two days, so if it comes back (a
+    # reopen) it never rings a third time
+    for key, times in rung.items():
+        if key not in new and times and minutes(now, parse(times[-1])) <= 2 * RING_WITHIN_HOURS * 60:
+            new[key] = times
     return ring, new
 
 
-SECTIONS = [("waiting", "Waiting on a reply"), ("ci", "Red or stuck CI"), ("robots", "Robot issues a stranger "
-            "would trip on"), ("slips", "Bot slips that got past Copy Desk")]
+BOARD_SEARCH = (f"https://github.com/{HOME}/issues?q=" + "is%3Aissue+in%3Atitle+%22Front+desk%22")  # finds it closed too
+STAMP_RE = r"Board as of \d{4}-\d\d-\d\d \d\d:\d\d UTC"  # the stamp only, never the hidden state after it
+SHOWN = 5  # rows in the board's table; the rest fold away (CH 12-11, on the first 27-row board: "goddamn lol")
+ORDER = ("ci", "waiting", "robots", "slips", "overdue", "older")  # most urgent first; "older" = waits past a day
 
 
 def ch_load(asks):
     """One line: how many times robots asked for CH in the last day, and which robot each time."""
     if not asks:
-        return "**CH load, last 24 h:** 0. No robot pinged or assigned CH."
+        return "Robots that pinged or assigned CH in the last day: 0."
     by = {}
     for robot, _url in asks:
         by[robot] = by.get(robot, 0) + 1
     who = ", ".join(f"{r} {n}" for r, n in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))
-    return (f"**CH load, last 24 h:** {len(asks)} time{'' if len(asks) == 1 else 's'} a robot pinged or assigned "
-            f"CH ({who}). Goal: just the one daily night shift ping.")
+    return (f"Robots that pinged or assigned CH in the last day: {len(asks)} ({who}). The goal is just the one "
+            "daily night shift ping.")
+
+
+def cell(text):
+    return (text or "").replace("|", "\\|").replace("\n", " ")
+
+
+def split_owner(text):
+    """'... . Owner: check-in (hint)' -> ('...', 'Claude'). Plain words for a stranger: no seat names."""
+    what, _sep, owner = text.rpartition(". Owner: ")
+    if not _sep:
+        return text, "Claude"
+    owner = owner.split(" (")[0].replace(", with a hint from check-in", " (Claude helps)")
+    return what, "Claude" if owner == "check-in" else owner
 
 
 def render(rows, state, now, errors=()):
     """rows: {section: [(label, url, text)]}, plus "fixed" (what it fixed itself) and "load" ((robot, url) each
-    time a robot asked for CH)."""
+    time a robot asked for CH). The SHOWN most urgent rows go in a short table; the rest fold into one details
+    block, so a stranger who lands here sees a few plain lines, not a wall."""
     fixed, load = rows.get("fixed", []), rows.get("load", [])
-    rows = {k: v for k, v in rows.items() if k not in ("fixed", "load")}
-    n = sum(len(v) for v in rows.values())
+    every = [r for key in ORDER for r in rows.get(key, [])]
+    now_rows = [r for key in ORDER if key != "older" for r in rows.get(key, [])]
     stamp = now.strftime("%Y-%m-%d %H:%M UTC")
-    lines = [MARK, "**Front desk** (plain code, no AI) looks at every public repo CH owns every 10 minutes for "
-             "anyone waiting on us and anything a stranger would trip on. "
-             + ("**All quiet:** nobody's waiting, CI is green and the robots are behaving." if not n else
-                f"**{n} thing{'' if n == 1 else 's'} need{'s' if n == 1 else ''} a look:**"), ""]
-    for key, head in SECTIONS:
-        if rows.get(key):
-            lines += [f"### {head}", ""] + [f"- [{label}]({url}): {text}" for label, url, text in rows[key]] + [""]
+    lines = [MARK, "**Front desk** checks CH's public repos every 10 minutes for anyone waiting on a reply from us, "
+             "and for red checks. It's a plain script, no AI.", ""]
+    if not every:
+        lines += ["**All quiet.** Nobody's waiting on us and every check is green.", ""]
+    else:
+        top = now_rows[:SHOWN]
+        if top:
+            lines += [f"**{len(now_rows)} need{'s' if len(now_rows) == 1 else ''} a look now:**", "",
+                      "| Where | What's going on |", "| --- | --- |"]
+            for label, url, text in top:  # two columns, so it fits a phone; Claude handles a row unless it says so
+                what, owner = split_owner(text)
+                lines.append(f"| [{cell(label)}]({url}) | {cell(what)}" + ("" if owner == "Claude" else
+                                                                           f". For: {cell(owner)}") + " |")
+            lines.append("")
+        else:
+            lines += ["**Nothing needs a look right now.**", ""]
+        rest = [r for r in every if r not in top]
+        if rest:
+            lines += [f"<details><summary>{len(rest)} more (older waits and smaller things)</summary>", ""]
+            lines += [f"- [{label}]({url}): {what}" + ("" if owner == "Claude" else f". For: {owner}")
+                      for label, url, (what, owner) in ((lb, u, split_owner(t)) for lb, u, t in rest)] + ["", "</details>",
+                                                                                                    ""]
     if fixed:
-        lines += ["### Fixed by itself (last 24 h)", ""] + [f"- [{label}]({url}): {text}" for label, url, text
-                                                             in fixed] + [""]
-    lines += [ch_load(load), "", "Every row names its owner. Nothing here pings CH: what only he can do goes in "
-              "the night shift's one daily ping.", ""]
-    lines += [f"<sub>Board as of {stamp} (it only changes when the list does). A person waiting "
-              f"{FUSE_MINUTES} minutes wakes the check-in through the \"{DOORBELL_TITLE}\" pull request; the "
-              "slower checks (pinned and welcome posts, missing bots) are in the daily Stranger sweep issue. "
-              "Source: [.github/front_desk.py](https://github.com/connabyss/bite/blob/main/.github/front_desk.py)."
-              "</sub>"]
+        lines += [f"<details><summary>Fixed by itself in the last day: {len(fixed)}</summary>", ""]
+        lines += [f"- [{label}]({url}): {text}" for label, url, text in fixed] + ["", "</details>", ""]
+    lines += [ch_load(load), ""]
+    # plain lines, not <sub>: GitHub sets sub's line height to 0, so a wrapped one overprints itself on a phone
+    lines += [f"Board as of {stamp}. It changes only when the list does. "
+              "[Source](https://github.com/connabyss/bite/blob/main/.github/front_desk.py)"]
     if errors:
-        lines += ["", f"<sub>This run couldn't read everything ({len(errors)} failed read"
-                  f"{'' if len(errors) == 1 else 's'}; see the workflow log), so the list may be short.</sub>"]
+        lines += ["", f"This run couldn't read everything ({len(errors)} failed read"
+                  f"{'' if len(errors) == 1 else 's'}; see the workflow log), so the list may be short."]
     # escaped so a contributor's title can never close the comment or fake a second state block
     lines.append(f"<!-- front-desk-state {json.dumps(state, sort_keys=True).replace('<', chr(92) + 'u003c').replace('>', chr(92) + 'u003e')} -->")
     return "\n".join(lines)
@@ -265,7 +344,7 @@ def render(rows, state, now, errors=()):
 
 def same_board(old, new):
     """True when two boards differ only in their time stamp and the ring times (no need to edit)."""
-    strip = lambda b: re.sub(r"Board as of [^(]*", "", STATE_RE.sub("", b or ""))
+    strip = lambda b: re.sub(STAMP_RE, "", STATE_RE.sub("", b or ""))
     return strip(old) == strip(new)
 
 
@@ -355,6 +434,10 @@ class Desk(cd.GitHub):
                 picked_up = any(who in ANSWERERS for who, _at, _b in got[1][1:])
             new_cache[key] = [item["updated_at"]] + ([found[0], found[1].isoformat(), found[2]] if found else
                                                       [None, None, False]) + [picked_up]
+            # checked every pass, after caching: the cache keeps the real answer (so a rollback of this rule needs no
+            # cache flush), and only the board forgets a long-closed item
+            if found and long_closed(item.get("closed_at"), found[1], now):
+                found = None
             repo = item["repository_url"].rsplit("/", 1)[1]
             kind = "PR" if item.get("pull_request") else "issue"
             if found:
@@ -362,7 +445,7 @@ class Desk(cd.GitHub):
             elif new_robot and not picked_up:
                 at = parse(item["created_at"])
                 out[key] = ((f"{repo} issue {item['number']}", key,
-                             f"{item['user']['login']} opened \"{(item.get('title') or '')[:70]}\" "
+                             f"A robot opened \"{(item.get('title') or '')[:70]}\" "
                              f"{age(minutes(now, at))} ago and nobody has picked it up. Owner: check-in (fix what "
                              "it reports, or close it saying why)"), at)
         return out, new_cache
@@ -391,7 +474,7 @@ class Desk(cd.GitHub):
                         posts.append(((rp.get("author") or {}).get("login"), parse(rp["createdAt"]), rp.get("body")))
                 found = last_word(posts, closed=d.get("closed"),
                                   closed_at=parse(d["closedAt"]) if d.get("closedAt") else None)
-                if found:
+                if found and not long_closed(d.get("closedAt"), found[1], now):
                     out[d["url"]] = self.row(f"{name} Discussion {d['number']}", d["url"], found, now, d.get("title"))
         return out
 
@@ -399,7 +482,7 @@ class Desk(cd.GitHub):
     def row(label, url, found, now, title):
         who, at, bot = found
         text = (f"{who} has waited {age(minutes(now, at))} for a reply"
-                + (" (only a bot answered)" if bot else "") + (f" on \"{title[:70]}\"" if title else "")
+                + (" (only a bot answered)" if bot else "") + (f" on \"{title[:50]}{'…' if len(title) > 50 else ''}\"" if title else "")
                 + ". Owner: check-in")
         return (label, url, text), at
 
@@ -460,6 +543,67 @@ class Desk(cd.GitHub):
                     rows.append((f"{r['name']} {branch}", run["html_url"],
                                  f"the latest \"{wf}\" run on {branch} failed. Owner: check-in"))
         return rows
+
+    def file_or_none(self, path):
+        """A file's contents, or None when it's gone (GitHub keeps listing a deleted workflow as active)."""
+        try:
+            return self.call("GET", path)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+
+    # ---- robots that stopped running ----
+    def overdue(self, repos, now, crons, nudge=None):
+        """Robots (workflows with a schedule) whose last run is over twice their schedule ago. GitHub drops many
+        scheduled runs (12-11: hourly ones ran 1 to 4 times a day), so where it can, it starts one itself
+        (nudge(repo, workflow_id, branch) -> True) and says so. crons: {workflow id: [updated_at, [cron], dispatchable]},
+        a cache, so each file is read only when it changes. Returns (rows, fixed, new cache)."""
+        rows, fixed, cache = [], [], {}
+        for r in repos:
+            repo, branch = r["full_name"], r.get("default_branch") or "main"
+            flows = self.safely(f"{r['name']} workflows", lambda: self.call(
+                "GET", f"/repos/{repo}/actions/workflows?per_page=100"), {})
+            for wf in (flows or {}).get("workflows") or []:
+                if wf.get("state") != "active" or not str(wf.get("path", "")).startswith(".github/workflows/"):
+                    continue
+                key = str(wf["id"])
+                hit = crons.get(key)
+                if hit and hit[0] == wf.get("updated_at"):
+                    cache[key] = hit
+                else:
+                    import base64
+                    f = self.safely(f"{r['name']} {wf['path']}", lambda wf=wf: self.file_or_none(
+                        f"/repos/{repo}/contents/{wf['path']}?ref={branch}"), None)
+                    if not f:
+                        continue
+                    text = base64.b64decode(f.get("content") or "").decode("utf-8", "replace")
+                    # a hand start of a robot whose manual run is a dry run would only look like a fix: report it
+                    cache[key] = hit = [wf.get("updated_at"), CRON_RE.findall(text),
+                                        "workflow_dispatch" in text and not DRY_RE.search(text)]
+                gap = cron_gap(hit[1]) if hit[1] else None
+                if not gap:
+                    continue
+                runs = self.safely(f"{r['name']} {wf.get('name')} last run", lambda wf=wf: self.call(
+                    "GET", f"/repos/{repo}/actions/workflows/{wf['id']}/runs?branch={branch}&per_page=1"), None)
+                if runs is None:  # couldn't read its history: never guess "never ran" and start it
+                    continue
+                last = (runs.get("workflow_runs") or [None])[0]
+                since = minutes(now, parse(last["created_at"])) if last else None
+                if since is not None and since <= max(2 * gap, OVERDUE_MIN_MINUTES):
+                    continue
+                said = "has never run" if since is None else f"last ran {age(since)} ago"
+                what = f"the \"{wf.get('name')}\" robot {said}; its schedule says every {age(gap)}"
+                # only robots due at least daily: a weekly one (CodeQL, scorecard) is reported, since a hand start
+                # could cancel a scan already running; it starts on the branch whose file and history were checked
+                if hit[2] and nudge and gap <= 1440 and self.safely(
+                        f"start {wf.get('name')}", lambda wf=wf: nudge(repo, wf["id"], branch), False):
+                    fixed.append((f"{r['name']} {wf.get('name')}", wf.get("html_url") or "",
+                                  what + ", so it started a run itself"))
+                    continue
+                rows.append((f"{r['name']} {wf.get('name')}", wf.get("html_url") or f"https://github.com/{repo}/actions",
+                             what + ". Owner: check-in (start it, or fix its schedule)"))
+        return rows, fixed, cache
 
     # ---- robots and slips ----
     def robot_issues(self, fixer=None):
@@ -541,7 +685,7 @@ class Desk(cd.GitHub):
                         None)
 
 
-def run(desk, full, dry, now=None, fixer=None, ring_on=False):
+def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None):
     now = now or datetime.now(timezone.utc)
     issue = desk.safely("board issue", desk.board_issue, False)  # False: the lookup failed; None: no board yet
     found = STATE_RE.findall((issue or {}).get("body") or "")
@@ -552,29 +696,39 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False):
     repos = desk.safely("repo list", desk.repos, [])
     # findings re-check on every pass until they clear, so a fix shows within minutes, not at the next hourly pass
     full = full or any(state.get("slow", {}).get(k) for k in ("main", "robots", "slips"))
+    last_full = state.get("last_full")  # the chain starts quick passes; an hour since the last full one makes this one full
+    full = full or not last_full or minutes(now, parse(last_full)) >= 60
     waiting, cache = desk.waiting(now, state.get("cache", {})) if repos else ({}, {})
     waiting.update(desk.discussions_waiting(repos, now))
     ordered = sorted(waiting.items(), key=lambda kv: kv[1][1])  # longest wait first
-    rows = {"waiting": [row for _k, (row, _at) in ordered], "ci": desk.safely("PR checks", lambda: desk.pr_ci(now), [])}
+    recent = [row for _k, (row, at) in ordered if minutes(now, at) <= RING_WITHIN_HOURS * 60]
+    rows = {"waiting": recent, "older": [row for _k, (row, at) in ordered if minutes(now, at) > RING_WITHIN_HOURS * 60], "ci": desk.safely("PR checks", lambda: desk.pr_ci(now), [])}
     if full:
         slow = {"main": desk.main_ci(repos),
                 "robots": desk.safely("robot issues", lambda: desk.robot_issues(None if dry else fixer), []),
                 "slips": desk.slips(repos, now)}
+        o_rows, o_fixed, crons = desk.safely("stopped robots", lambda: desk.overdue(
+            repos, now, state.get("crons", {}), None if dry else nudge),
+            ([tuple(r) for r in state.get("slow", {}).get("overdue", [])], [], state.get("crons", {})))  # keep last
+        slow["overdue"] = o_rows
+        desk.fixed += o_fixed
         slow["load"] = [list(a) for a in desk.ch_asks]
         rows["ci"] += slow["main"]
-        rows["robots"], rows["slips"] = slow["robots"], slow["slips"]
+        rows["robots"], rows["slips"], rows["overdue"] = slow["robots"], slow["slips"], slow["overdue"]
     else:  # keep the hourly checks' rows from the last full pass
         slow = state.get("slow", {})
         rows["ci"] += [tuple(r) for r in slow.get("main", [])]
         rows["robots"] = [tuple(r) for r in slow.get("robots", [])]
         rows["slips"] = [tuple(r) for r in slow.get("slips", [])]
+        rows["overdue"] = [tuple(r) for r in slow.get("overdue", [])]
+        crons = state.get("crons", {})
     ring_keys, rung = to_ring(waiting, state.get("rung", {}), now)
     lines = [f"- [{row[0]}]({row[1]}): {row[2]}" for key, (row, _at) in ordered if key in ring_keys]
     if ring_keys and not dry:
         pr = desk.safely("doorbell", desk.doorbell, None) if ring_on else None
         if pr:
             # a ring counts only once its comment is posted; a failed one stays due and is tried again next pass
-            if desk.safely("ring", lambda: desk.ring(pr, lines, (issue or {}).get("html_url") or f"https://github.com/{HOME}/issues") or True, False):
+            if desk.safely("ring", lambda: desk.ring(pr, lines, (issue or {}).get("html_url") or BOARD_SEARCH) or True, False):
                 print("rang the doorbell for\n" + "\n".join(lines))
             else:
                 for item in ring_keys:
@@ -588,7 +742,8 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False):
     fixed += [[*f, now.strftime("%Y-%m-%dT%H:%M:%SZ")] for f in desk.fixed]
     rows["fixed"] = [(f[0], f[1], f[2]) for f in fixed]
     rows["load"] = [tuple(a) for a in slow.get("load", [])]
-    new_state = {"cache": cache, "rung": rung, "fixed": fixed,
+    new_state = {"cache": cache, "rung": rung, "fixed": fixed, "crons": crons,
+                 "last_full": now.strftime("%Y-%m-%dT%H:%M:%SZ") if full else last_full,
                  "slow": {k: [list(r) for r in v] for k, v in slow.items()}}
     body = render(rows, new_state, now, desk.errors)
     if desk.errors:
@@ -603,12 +758,14 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False):
     if issue:
         old = issue.get("body") or ""
         if same_board(old, body):  # only the hidden state moved: keep the old stamp, so it says when the list did
-            stamp = re.search(r"Board as of [^(]*", old)
-            body = re.sub(r"Board as of [^(]*", lambda _m: stamp.group(0), body, count=1) if stamp else body
-        if body != old or issue.get("state") != "open":
-            desk.call("PATCH", f"/repos/{HOME}/issues/{issue['number']}", {"body": body, "state": "open"})
-    else:
-        desk.call("POST", f"/repos/{HOME}/issues", {"title": TITLE, "body": body})
+            stamp = re.search(STAMP_RE, old)
+            body = re.sub(STAMP_RE, lambda _m: stamp.group(0), body, count=1) if stamp else body
+        if body != old or issue.get("state") != "closed":
+            desk.call("PATCH", f"/repos/{HOME}/issues/{issue['number']}", {"body": body, "state": "closed"})
+    else:  # a closed issue: off the repo's open list, so strangers don't land on it, but one link away for us
+        made = desk.call("POST", f"/repos/{HOME}/issues", {"title": TITLE, "body": body}) or {}
+        if made.get("number"):
+            desk.call("PATCH", f"/repos/{HOME}/issues/{made['number']}", {"state": "closed"})
     print(body)
     return body, ring_keys
 
@@ -619,8 +776,19 @@ def main(argv=None):
     ap.add_argument("--dry", action="store_true", help="print the board, write nothing")
     a = ap.parse_args(argv)
     fix = os.environ.get("FIX_TOKEN")  # the bots app's token: write on the repos it's installed on
-    run(Desk(os.environ.get("GITHUB_TOKEN")), a.full, a.dry, fixer=cd.GitHub(fix, HOME) if fix else None,
-        ring_on=os.environ.get("FRONT_DESK_RING") == "true")
+    own, other = os.environ.get("GITHUB_TOKEN"), os.environ.get("NUDGE_TOKEN")  # NUDGE: the app with actions write
+
+    def nudge(repo, workflow_id, branch):
+        """Start one run of a robot GitHub's cron skipped. Here with this job's token; elsewhere only if the bots
+        app may run Actions there (no NUDGE_TOKEN: it reports instead)."""
+        token = own if repo == HOME else other
+        if not token:
+            return False
+        Desk(token).call("POST", f"/repos/{repo}/actions/workflows/{workflow_id}/dispatches", {"ref": branch})
+        return True
+
+    run(Desk(own), a.full, a.dry, fixer=cd.GitHub(fix, HOME) if fix else None,
+        ring_on=os.environ.get("FRONT_DESK_RING") == "true", nudge=nudge)
     return 0
 
 

@@ -1,6 +1,7 @@
 """Offline checks for .github/front_desk.py (the 10-minute look for anyone waiting on us), built from the slips
 CH caught himself on 12-11."""
 import importlib.util
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -91,9 +92,9 @@ def test_pings_count_toward_ch_load_and_only_the_night_shift_one_is_expected():
     assert fd.pings_ch("@connabyss needs your OK")
     assert not fd.pings_ch("see `@connabyss` in code") and not fd.pings_ch("github.com/connabyss/bite")
     assert fd.expected_ping("@connabyss 2 things\n\n<sub>[night shift](https://x)</sub>")
-    assert fd.ch_load([]) == "**CH load, last 24 h:** 0. No robot pinged or assigned CH."
+    assert fd.ch_load([]) == "Robots that pinged or assigned CH in the last day: 0."
     assert fd.ch_load([("a[bot]", "u1"), ("b[bot]", "u2"), ("b[bot]", "u3")]).startswith(
-        "**CH load, last 24 h:** 3 times a robot pinged or assigned CH (b[bot] 2, a[bot] 1)")
+        "Robots that pinged or assigned CH in the last day: 3 (b[bot] 2, a[bot] 1)")
 
 
 def test_the_doorbell_rings_at_the_fuse_once_more_later_and_never_for_old_waits():
@@ -145,6 +146,19 @@ class FakeDesk(fd.Desk):
     def pr_ci(self, now):
         return []
 
+    # the hourly checks (a board with no "last full pass" runs them): nothing to find here
+    def main_ci(self, repos):
+        return []
+
+    def robot_issues(self, fixer=None):
+        return []
+
+    def slips(self, repos, now):
+        return []
+
+    def overdue(self, repos, now, crons, nudge=None):
+        return [], [], crons
+
     def doorbell(self):
         return 999
 
@@ -174,11 +188,12 @@ def test_a_ring_that_fails_is_tried_again_and_probation_rings_nobody():
 
 def test_the_board_says_all_quiet_and_keeps_its_stamp_when_nothing_changed():
     body = fd.render({"waiting": [], "ci": []}, {"rung": {}}, NOW)
-    assert "**All quiet:**" in body and "CH load, last 24 h:** 0" in body
+    assert "**All quiet.**" in body and "pinged or assigned CH in the last day: 0" in body
     later = fd.render({"waiting": [], "ci": []}, {"rung": {"k": ["t"]}}, NOW + timedelta(minutes=10))
     assert fd.same_board(body, later)
     busy = fd.render({"waiting": [("bite issue 392", "u", "stranger has waited 8 h")], "ci": []}, {}, NOW)
-    assert not fd.same_board(body, busy) and "### Waiting on a reply" in busy and "**1 thing needs a look:**" in busy
+    assert not fd.same_board(body, busy) and "**1 needs a look now:**" in busy
+    assert "| [bite issue 392](u) | stranger has waited 8 h |" in busy
 
 
 def test_robot_failures_fix_themselves_when_the_bots_app_can():
@@ -275,3 +290,311 @@ def test_a_new_board_is_opened_even_when_github_answers_without_a_link():
     desk = Bare(ring_works=True)
     fd.run(desk, False, False, now=NOW, ring_on=False)
     assert [m for m, _b in desk.patched] == ["POST"]
+
+
+def test_a_pull_request_merged_days_ago_drops_off_the_board_even_from_the_cache():
+    # 12-11 first live pass: 16 rows were merged pull requests from up to 5 days back (trawl PR 100 and others)
+    pr = {"html_url": "https://github.com/connabyss/trawl/pull/100", "number": 100, "state": "closed",
+          "title": "docs(examples): Armstrong numbers", "user": {"login": "200msEthan"}, "pull_request": {},
+          "repository_url": "https://api.github.com/repos/connabyss/trawl",
+          "created_at": "2026-12-06T07:00:00Z", "updated_at": "2026-12-06T08:16:00Z",
+          "closed_at": "2026-12-06T08:16:00Z", "comments": 1}
+
+    class Fake(fd.Desk):
+        def search(self, q):
+            return [pr] if "is:pr" in q else []
+
+        def posts_for(self, item):
+            return "connabyss/trawl", [("200msEthan", fd.parse(item["created_at"]), "here it is"),
+                                       ("github-actions[bot]", fd.parse(item["closed_at"]), "Merged!")]
+
+    out, cache = Fake(None).waiting(NOW, {})
+    assert out == {} and cache[pr["html_url"]][1] == "200msEthan"  # the cache keeps the real answer
+    cached = {pr["html_url"]: [pr["updated_at"], "200msEthan", "2026-12-06T07:00:00+00:00", True, False]}
+    assert Fake(None).waiting(NOW, cached)[0] == {}
+    fresh = dict(pr, created_at="2026-12-11T04:00:00Z", closed_at="2026-12-11T05:00:00Z",
+                 updated_at="2026-12-11T05:00:00Z")  # merged an hour ago
+    Fake.search = lambda self, q: [fresh] if "is:pr" in q else []
+    assert fresh["html_url"] in Fake(None).waiting(NOW, {})[0]  # a merge alone still isn't a reply
+    # a stranger's NEW question on a thread closed days ago is a person waiting: it stays, and can ring
+    follow = dict(pr, created_at="2026-12-11T05:30:00Z", updated_at="2026-12-11T05:30:00Z")
+    Fake.search = lambda self, q: [follow] if "is:pr" in q else []
+    Fake.posts_for = lambda self, item: ("connabyss/trawl", [("200msEthan", fd.parse(item["created_at"]), "one more q")])
+    out, _ = Fake(None).waiting(NOW, {})
+    assert follow["html_url"] in out and fd.to_ring(out, {}, NOW)[0] == [follow["html_url"]]
+
+
+def test_the_board_shows_five_plain_rows_and_folds_the_rest():
+    # CH 12-11 on the first board (27 rows, "Owner: check-in" on each): "goddamn lol look at this"
+    waits = [(f"trawl PR {n}", f"u{n}", f"Mohamed has waited {n} min for a reply. Owner: check-in") for n in range(8)]
+    body = fd.render({"waiting": waits, "ci": [("bite PR 1", "c", "red check: test. Owner: dongheun89, with a hint "
+                                                                    "from check-in")],
+                      "older": [("trawl PR 100", "o", "200msEthan has waited 5 days for a reply. Owner: check-in")],
+                      "robots": [], "slips": []}, {}, NOW)
+    table = [ln for ln in body.splitlines() if ln.startswith("| [")]
+    assert len(table) == fd.SHOWN and table[0].startswith("| [bite PR 1](c)")  # red checks first
+    assert table[0].endswith("red check: test. For: dongheun89 (Claude helps) |")
+    assert "**9 need a look now:**" in body and "<summary>5 more (older waits and smaller things)</summary>" in body
+    assert "Owner:" not in body and "check-in" not in body and "CH load" not in body
+    folded = fd.render({"ci": [("trawl PR 9", "c", f"red check: test. Owner: someone{k}, with a hint from check-in")
+                               for k in range(7)]}, {}, NOW)
+    assert "- [trawl PR 9](c): red check: test. For: someone6 (Claude helps)" in folded  # the owner survives folding
+
+
+def test_a_ring_before_the_board_exists_links_a_search_that_finds_it_closed():
+    rung = []
+
+    class Fake(fd.Desk):
+        def board_issue(self):
+            return None
+
+        def repos(self):
+            return [{"name": "trawl", "full_name": "connabyss/trawl"}]
+
+        def waiting(self, now, cache):
+            return {"u": (("trawl PR 1", "u", "x has waited 20 min. Owner: check-in"), at(20))}, {}
+
+        def discussions_waiting(self, repos, now):
+            return {}
+
+        def pr_ci(self, now):
+            return []
+
+        def doorbell(self):
+            return {"number": 1}
+
+        def ring(self, pr, lines, board_url):
+            rung.append(board_url)
+
+        def call(self, method, path, body=None):
+            return {}
+
+    fd.run(Fake(None), False, False, now=NOW, ring_on=True)
+    assert rung == [fd.BOARD_SEARCH] and "is%3Aissue" in rung[0] and "is%3Aopen" not in rung[0]
+
+
+def test_the_board_lives_in_a_closed_issue():
+    calls = []
+
+    class Fake(fd.Desk):
+        def board_issue(self):
+            return {"number": 407, "state": "open", "body": "old"}
+
+        def repos(self):
+            return []
+
+        def call(self, method, path, body=None):
+            calls.append((method, path, body))
+
+    fd.run(Fake(None), False, False, now=NOW)
+    assert calls[-1][0] == "PATCH" and calls[-1][2]["state"] == "closed"
+
+
+def test_a_discussion_closed_a_day_ago_drops_off_but_a_fresh_close_stays():
+    def disc(n, closed_at):
+        return {"number": n, "url": f"https://github.com/connabyss/trawl/discussions/{n}", "title": "q",
+                "createdAt": "2026-12-10T04:00:00Z", "updatedAt": closed_at, "closed": True, "closedAt": closed_at,
+                "author": {"login": "stranger"}, "comments": {"totalCount": 0, "nodes": []}}
+
+    class Fake(fd.Desk):
+        def graphql(self, query, **variables):
+            return {"repository": {"discussions": {"nodes": [disc(1, "2026-12-10T05:00:00Z"),
+                                                             disc(2, "2026-12-11T05:00:00Z")]}}}
+
+    out = Fake(None).discussions_waiting([{"has_discussions": True, "full_name": "connabyss/trawl"}], NOW)
+    assert list(out) == ["https://github.com/connabyss/trawl/discussions/2"]
+
+
+def test_a_wait_that_left_the_board_keeps_its_rings_so_a_reopen_never_rings_a_third_time():
+    key = f"u@{at(300).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+    rung = {key: [at(290).strftime("%Y-%m-%dT%H:%M:%SZ"), at(180).strftime("%Y-%m-%dT%H:%M:%SZ")]}
+    _ring, kept = fd.to_ring({}, rung, NOW)
+    assert kept == rung
+    ring, _ = fd.to_ring({"u": (("l", "u", "t"), at(300))}, kept, NOW)
+    assert ring == []
+
+
+def test_the_desk_starts_its_own_next_pass_instead_of_trusting_cron():
+    # 12-11: the 10-minute cron didn't fire once in the 40 minutes after the merge, while trawl PR 166 waited
+    wf = (ROOT / ".github" / "workflows" / "front-desk.yml").read_text(encoding="utf-8")
+    nxt = wf.split("\n  next:\n", 1)[1]
+    assert "needs: desk" in nxt and "always()" in nxt and "FRONT_DESK_OFF" in nxt
+    assert "actions: write" in nxt and "gh workflow run front-desk.yml --ref main" in nxt
+    assert "sleep 420" in nxt and "workflow_dispatch:" in wf
+    sweep = wf.split("\n  sweep:\n", 1)[1].split("\n  next:\n")[0]
+    assert "actions: write" not in sweep  # only the desk may start workflows
+    assert "FRONT_DESK_OFF" in sweep  # the desk's off switch stops the sweep re-check too
+    assert "cancel-in-progress: false" in wf  # one run waits at most; a newer one replaces it, so chains never pile up
+
+
+def test_cron_gaps_read_like_the_schedules_on_chs_repos():
+    assert fd.cron_gap(["*/10 * * * *", "5 * * * *"]) == 10  # the longest gap
+    assert fd.cron_gap(["17 * * * *"]) == 60
+    assert fd.cron_gap(["17 */3 * * *"]) == 180
+    assert fd.cron_gap(["7,37 * * * *", "52 */2 * * *"]) == 30
+    assert fd.cron_gap(["23 15 * * *"]) == 1440
+    assert fd.cron_gap(["41 7 * * 1"]) == 7 * 1440
+    assert fd.cron_gap(["not a cron"]) is None
+
+
+def test_a_robot_cron_skipped_is_started_here_and_reported_elsewhere():
+    # 12-11: hourly robots on CH's repos ran 1 to 4 times in 24 h; "seats" every 3 h ran twice
+    import base64
+    wf_file = base64.b64encode(b'on:\n  schedule:\n    - cron: "17 * * * *"\n  workflow_dispatch:\n').decode()
+
+    class Fake(fd.Desk):
+        started = []
+
+        def call(self, method, path, body=None):
+            if path.endswith("/actions/workflows?per_page=100"):
+                return {"workflows": [{"id": 7, "name": "welcome", "state": "active", "path": ".github/workflows/w.yml",
+                                       "updated_at": "u1", "html_url": "https://github.com/x/w"}]}
+            if "/contents/" in path:
+                return {"content": wf_file}
+            if "/runs?" in path:
+                return {"workflow_runs": [{"created_at": at(400).strftime("%Y-%m-%dT%H:%M:%SZ")}]}
+            raise AssertionError(path)
+
+    repos = [{"name": "bite", "full_name": "connabyss/bite"}, {"name": "trawl", "full_name": "connabyss/trawl"}]
+    nudged = []
+    rows, fixed, cache = Fake(None).overdue(repos, NOW, {}, lambda repo, wid, branch: nudged.append(repo) or (branch == "main" and repo == fd.HOME))
+    assert nudged == ["connabyss/bite", "connabyss/trawl"]
+    assert [f[0] for f in fixed] == ["bite welcome"] and "started a run itself" in fixed[0][2]
+    assert len(rows) == 1 and rows[0][0] == "trawl welcome" and "last ran 6 h 40 min ago" in rows[0][2]
+    assert "every 1 h 00 min" in rows[0][2] and cache["7"] == ["u1", ["17 * * * *"], True]
+    # ran 2 hours ago: an hourly robot that's late but under 3 hours is ordinary GitHub lateness, no row
+    Fake.call = lambda self, m, p, b=None: ({"workflow_runs": [{"created_at": at(120).strftime("%Y-%m-%dT%H:%M:%SZ")}]}
+                                             if "/runs?" in p else {"workflows": []} if False else
+                                             {"workflows": [{"id": 7, "name": "welcome", "state": "active",
+                                                             "path": ".github/workflows/w.yml", "updated_at": "u1"}]})
+    assert Fake(None).overdue(repos, NOW, cache, None)[0] == []
+
+
+def test_a_deleted_workflow_github_still_lists_is_skipped_not_an_error():
+    import io
+    import urllib.error
+
+    class Fake(fd.Desk):
+        def call(self, method, path, body=None):
+            if path.endswith("/actions/workflows?per_page=100"):
+                return {"workflows": [{"id": 9, "name": "gone", "state": "active", "path": ".github/workflows/g.yml",
+                                       "updated_at": "u"}]}
+            raise urllib.error.HTTPError(path, 404, "Not Found", {}, io.BytesIO(b""))
+
+    d = Fake(None)
+    assert d.overdue([{"name": "trawl", "full_name": "connabyss/trawl"}], NOW, {}, None) == ([], [], {})
+    assert d.errors == []
+
+
+
+def test_a_quick_pass_turns_full_once_the_last_full_one_is_an_hour_old():
+    # CodeRabbit on 406: a chain that never lands in the hour's first minutes would skip the hourly checks forever
+    seen = []
+
+    class Desk(FakeDesk):
+        def main_ci(self, repos):
+            seen.append("full")
+            return []
+
+    def board(last_full):
+        state = '{"last_full": "%s"}' % last_full
+        return {"number": 407, "state": "closed", "body": f"<!-- front-desk-state {state} -->"}
+
+    for last, want in (((NOW - timedelta(minutes=20)), []), ((NOW - timedelta(minutes=61)), ["full"])):
+        seen.clear()
+        d = Desk(ring_works=True)
+        d.board_issue = lambda last=last: board(last.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        body, _ = fd.run(d, False, True, now=NOW)
+        assert seen == want
+    assert '"last_full": "2026-12-11T06:00:00Z"' in body
+
+
+def test_a_robot_is_never_started_on_a_guess_or_when_its_hand_start_is_a_dry_run():
+    import base64
+    dry = base64.b64encode(b'on:\n  schedule:\n    - cron: "17 * * * *"\n  workflow_dispatch:\n    inputs:\n'
+                           b'      dry_run:\n        default: true\n').decode()
+    runs = {"answer": None}
+
+    class Fake(fd.Desk):
+        def call(self, method, path, body=None):
+            if path.endswith("/actions/workflows?per_page=100"):
+                return {"workflows": [{"id": 3, "name": "bot", "state": "active", "path": ".github/workflows/b.yml",
+                                       "updated_at": "u"}]}
+            if "/contents/" in path:
+                return {"content": dry}
+            if runs["answer"] is None:
+                raise OSError("GitHub hiccup")
+            return runs["answer"]
+
+    repos = [{"name": "bite", "full_name": "connabyss/bite"}]
+    nudged = []
+    assert Fake(None).overdue(repos, NOW, {}, lambda r, w, b: nudged.append(r) or True)[:2] == ([], [])  # unreadable
+    runs["answer"] = {"workflow_runs": []}
+    rows, fixed, _ = Fake(None).overdue(repos, NOW, {}, lambda r, w, b: nudged.append(r) or True)
+    assert nudged == [] and fixed == [] and "has never run" in rows[0][2]  # reported, not started as a dry run
+    assert fd.cron_gap(["0 0 1 * *"]) is None  # monthly: no call
+
+
+
+def test_a_new_board_is_closed_right_after_it_opens():
+    calls = []
+
+    class Fake(FakeDesk):
+        def call(self, method, path, body=None):
+            calls.append((method, path, body))
+            return {"number": 501} if method == "POST" else {}
+
+    fd.run(Fake(ring_works=True), False, False, now=NOW)
+    writes = [(m, p, b) for m, p, b in calls if m in ("POST", "PATCH")]
+    assert writes[-1] == ("PATCH", f"/repos/{fd.HOME}/issues/501", {"state": "closed"})
+
+
+def test_a_quiet_board_still_saves_its_new_hidden_state():
+    # CodeRabbit on 406: the old stamp pattern ran to the first "(", which the new footer no longer has, so keeping
+    # the old stamp also copied the old hidden state back and the new state was never saved
+    old = fd.render({"waiting": []}, {"last_full": "old"}, NOW - timedelta(hours=2))
+    new = fd.render({"waiting": []}, {"last_full": "new"}, NOW)
+    assert fd.same_board(old, new)
+    stamp = re.search(fd.STAMP_RE, old).group(0)
+    kept = re.sub(fd.STAMP_RE, lambda _m: stamp, new, count=1)
+    assert '"last_full": "new"' in kept and "04:00 UTC" in kept
+
+
+def test_a_weekly_robot_is_reported_never_started():
+    import base64
+    weekly = base64.b64encode(b'on:\n  schedule:\n    - cron: "41 7 * * 1"\n  workflow_dispatch:\n').decode()
+
+    class Fake(fd.Desk):
+        def call(self, method, path, body=None):
+            if path.endswith("/actions/workflows?per_page=100"):
+                return {"workflows": [{"id": 4, "name": "codeql", "state": "active", "path": ".github/workflows/c.yml",
+                                       "updated_at": "u"}]}
+            if "/contents/" in path:
+                return {"content": weekly}
+            return {"workflow_runs": []}
+
+    nudged = []
+    rows, fixed, _ = Fake(None).overdue([{"name": "bite", "full_name": "connabyss/bite", "default_branch": "dev"}],
+                                        NOW, {}, lambda r, w, b: nudged.append(b) or True)
+    assert nudged == [] and fixed == [] and "codeql" in rows[0][2]
+
+
+def test_a_failed_overdue_check_keeps_the_last_overdue_rows_and_cache():
+    # CodeRabbit on 406: when the whole stopped-robot check fails, the board keeps what it last knew
+    import json
+    row = ["trawl nightly", "u", "the \"nightly\" robot last ran 9 h ago; its schedule says every 1 h"]
+    old_state = {"slow": {"overdue": [row]}, "crons": {"7": ["t", ["0 * * * *"], True]},
+                 "last_full": (NOW - timedelta(hours=2)).isoformat()}
+    board = fd.render({"waiting": []}, old_state, NOW - timedelta(hours=2))
+
+    class Broken(FakeDesk):
+        def board_issue(self):
+            return {"number": 407, "body": board}
+
+        def overdue(self, repos, now, crons, nudge=None):
+            raise OSError("GitHub said no")
+
+    body, _ = fd.run(Broken(ring_works=True), True, False, now=NOW)
+    state = json.loads(fd.STATE_RE.findall(body)[-1])
+    assert state["slow"]["overdue"] == [row] and state["crons"] == old_state["crons"]
+    assert "trawl nightly" in body
