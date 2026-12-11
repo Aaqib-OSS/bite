@@ -140,13 +140,15 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
     assert "what brought you here?" in posts[0] and "<!-- welcome:asked-door -->" in posts[0]
     assert "asked-door" not in posts[1]  # never on a thank-you
     assert "issues/6/comments" in posts[1] and "<!-- welcome:merged -->" in posts[1]
-    # CH 12-10: dry, specific, then "Thanks @them" (thank-you-comment-voice), with a link to try it, not "part of Bite now"
-    assert ("Merged, your 3rd here. **Armstrong numbers** made it in and closes #84, #90. "
-            "[Try it in the playground](P). Next release. Thanks @bob.") in posts[1]
+    # CH 12-10: dry, specific, then "Thanks @them" (thank-you-comment-voice), with a link to try it. CH 12-11
+    # (connabyss PR 88): never splice the title into our sentence; with no description, name the main file
+    assert ("Merged, your 3rd across these repos. Thanks @bob.\n\nIt changes `armstrong.trawl`.\n\n"
+            "Closes #84, #90. [Try it in the playground](P). Next release.") in posts[1]
+    assert "Armstrong numbers" not in posts[1] and "made it in" not in posts[1]
     assert "issues/16/comments" in posts[2]
-    assert ("Merged. Bite officially has one more contributor who isn't me or a robot. **Typo in the README** made "
-            "it in. It's in [README.md](T/blob/main/README.md) now. Next release. Thanks @kim, clean work.") in posts[2]
-    assert "closes" not in posts[2]
+    assert ("Merged, your first one. Clean work. Thanks @kim.\n\nIt changes `README.md`.\n\n"
+            "It's in [README.md](T/blob/main/README.md) now. Next release.") in posts[2]
+    assert "Closes" not in posts[2]
     # a first merge is a milestone: it points at the gene it earned in the profile art and the Machine Room
     assert "connabyss.github.io/room/" in posts[2] and "connabyss.github.io/room/" not in posts[1]
     # no starter issue could be read, so it falls back to the list
@@ -179,6 +181,8 @@ FAKE_GH_ONE = r'''#!/usr/bin/env bash
 args="$*"
 case "$args" in
   *"/files"*) echo "src/x.py" ;;
+  *"pulls/7 --jq"*) printf '%s' "$FAKE_BODY" ;;
+  *"is:issue"*) echo "${FAKE_TALK:-0}" ;;
   *"is:merged merged:<"*) echo "$FAKE_BEFORE" ;;
   *"labels=good%20first%20issue"*) printf '%s' "$FAKE_OPEN" ;;
   *"is:pull-request is:merged"*) printf 'fix(recent): skip a revert in the same run\nfeat: guess deno test\n' ;;
@@ -186,13 +190,13 @@ esac
 '''
 
 
-def thank(tmp_path, title, before, open_issues):
+def thank(tmp_path, title, before, open_issues, body="", talk=0):
     gh = tmp_path / "gh"
     gh.write_text(FAKE_GH_ONE, encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
     env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", REPO="connabyss/bite", NAME="Bite",
                EASY="E", RELEASE_NOTE="", PLAYGROUND="", PLAY_URL="", TREE="T", FAKE_BEFORE=str(before),
-               FAKE_OPEN=open_issues)
+               FAKE_OPEN=open_issues, FAKE_BODY=body, FAKE_TALK=str(talk))
     script = FN + 'thanks_mark="<!-- welcome:merged -->"\nthank_you 7 amy 2026-12-02T01:00:00Z "$1" "52"\n'
     return subprocess.run(["bash", "-c", script, "x", title], env=env, check=True, capture_output=True,
                           text=True).stdout
@@ -205,8 +209,8 @@ def test_the_thank_you_names_the_issue_once_and_suggests_one_matching_starter(tm
     # their past work is named (here the revert one, not the README one).
     out = thank(tmp_path, "feat(stdlib): add lcm (#52)", 4,
                 "31\tTidy the README badges\thttps://x/31\n32\tSay which revert was skipped\thttps://x/32\n")
-    assert "**Add lcm** made it in and closes #52." in out and "(#52)" not in out
-    assert out.startswith("Merged. That's five here")  # 5th merge: milestone line and the art link
+    assert "Closes #52." in out and out.count("#52") == 1 and "Add lcm" not in out
+    assert out.startswith("Merged. Five here")  # 5th merge: milestone line and the art link
     assert "connabyss.github.io/room/" in out
     assert "[Say which revert was skipped](https://x/32) is close to what you've done here" in out
     assert "good first issues" not in out and out.rstrip().endswith("<!-- welcome:merged -->")
@@ -215,7 +219,7 @@ def test_the_thank_you_names_the_issue_once_and_suggests_one_matching_starter(tm
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
 def test_no_match_still_names_one_open_starter_and_ordinary_merges_skip_the_milestone(tmp_path):
     out = thank(tmp_path, "fix: a thing", 2, "31\tTidy the README badges\thttps://x/31\n")
-    assert out.startswith("Merged, your 3rd here.") and "room/" not in out
+    assert out.startswith("Merged, your 3rd across these repos. Thanks @amy.") and "room/" not in out
     assert "[Tidy the README badges](https://x/31) is open, and nobody has picked it up yet." in out
 
 
@@ -223,3 +227,43 @@ def test_no_match_still_names_one_open_starter_and_ordinary_merges_skip_the_mile
 def test_a_starter_title_cannot_add_links_or_mentions(tmp_path):
     out = thank(tmp_path, "fix: a thing", 2, "31\tRevert [evil](https://x) for @someone\thttps://x/31\n")
     assert "[Revert (evil)(https://x) for @\u200bsomeone](https://x/31)" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
+def test_the_thank_you_quotes_their_own_first_sentence_and_knows_a_regular(tmp_path):
+    # CH 12-11 on connabyss PR 88: the title pasted mid-sentence read as word salad ("A run GitHub never gave a
+    # machine is not a broken robot made it in"), and "one more contributor" was wrong for someone who'd already
+    # been helping for days. Now their description's first real sentence is quoted on its own line (template
+    # headings, "Fixes #N" and checklists skipped), and a first merge after lots of other help says so.
+    body = ("<!-- template -->\n## What this changes\n\nFixes #52.\n\nWhen a run never got a runner, the room "
+            "keeps the robot running. If a job failed, it's still broken.\n\n- [x] tests pass\n")
+    out = thank(tmp_path, "fix(room): a run GitHub never gave a machine is not a broken robot", 0, "", body, talk=2)
+    assert out.startswith("Merged. Your first, which feels late given how much you've already done around here. "
+                          "Thanks @amy.\n\n> When a run never got a runner, the room keeps the robot running.\n")
+    assert "broken robot" not in out and "made it in" not in out and "If a job failed" not in out
+    assert "Merged, your first one. Clean work." in thank(tmp_path, "fix: x", 0, "", body, talk=0)
+    # a mention in their description can't ping anyone from our comment
+    assert "@\u200bbob" in thank(tmp_path, "fix: x", 0, "", "Thanks to @bob for the idea here.")
+
+
+def quote(body, files=""):
+    """Run the workflow's own "what changed" snippet on a PR description."""
+    snip = FLOW.split('FILES="$files" python3 -c \'\n', 1)[1].split("\n          ' 2>/dev/null", 1)[0]
+    # PYTHONIOENCODING: Windows prints with cp1252 otherwise, and the zero-width space after @ breaks it
+    env = dict(os.environ, BODY=body, FILES=files, PYTHONIOENCODING="utf-8")
+    return subprocess.run([sys.executable, "-c", textwrap.dedent(snip)], env=env, check=True,
+                          capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
+
+def test_the_thank_you_quotes_their_first_real_sentence():
+    # CH 12-11 (connabyss PR 88): their words, quoted, never the title spliced into our sentence
+    assert quote("## What this changes\n\nFixes #52.\n\nAdds lcm. Also gcd.\n") == "> Adds lcm."
+    assert quote("- [x] Tests pass.\n\nThe real change is here.\n") == "> The real change is here."  # not a checklist
+    assert quote("Handle EOF.\n") == "> Handle EOF."  # a short sentence counts
+    assert quote("Summary\n\nIt does a thing.\n") == "> It does a thing."  # a lone heading word doesn't
+    assert quote("Fixes the crash reported in #12.\n") == "> Fixes the crash reported in #12."
+    assert quote("Closes #3 and #4.\n\nAdds a word.\n") == "> Adds a word."
+    assert quote("", "tests/test_x.py\ndocs/User Guide.md\n") == "It changes `User Guide.md`."
+    assert quote("Thanks @bob for this one.\n") == "> Thanks @​bob for this one."
+    assert quote("#123 now handles empty input.\n") == "> #123 now handles empty input."  # not a heading
+    assert quote("```\npython tool.py --check\n```\n\nIt checks the tool.\n") == "> It checks the tool."  # not code

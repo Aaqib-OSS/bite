@@ -101,16 +101,66 @@ jobs:
           thanks_mark="<!-- welcome:merged -->"
           owner_mark="<!-- welcome:owner-thanked -->"  # never posted: only marks an owner comment in $said
           since=${SINCE:-$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-2d +%Y-%m-%dT%H:%M:%SZ)}  # GNU date, else BSD/macOS
-          # A thank-you in CH's voice (dry, one or two specific lines, then "Thanks @them"): what they did (the PR title
-          # without its "feat(x):" prefix or a trailing "(#52)", so the issue isn't named twice), a link to try it where it
-          # shows up, the issues it closes, a milestone line on their 1st, 5th and 10th merge (with the gene it earned in
-          # the profile art), and ONE open starter issue that nobody has claimed, picked to look like their past work.
+          # A thank-you in CH's voice, 1-2 dry lines: a headline that knows who they are (first merge, first merge after a
+          # lot of other help, a milestone, or a running count across all of CH's repos), then what changed in THEIR
+          # words: the first sentence of the PR description, quoted, never spliced into our own sentence (a title pasted
+          # mid-sentence read as word salad on connabyss PR 88). Then a link to try it where it shows up, the issues it
+          # closes, the gene it earned in the profile art on their 1st, 5th and 10th merge here, and ONE open starter issue
+          # that nobody has claimed, picked to look like their past work.
           thank_you() {
-            local number=$1 author=$2 merged=$3 title=$4 closes=$5 what files doc try before n suf open past pick text
-            what=$(sed -E -e 's/^[a-z]+(\([^)]*\))?!?: *//' -e 's/ *\(#[0-9]+\)$//' <<<"$title")
-            # "docs(x): the nine numbers" reads as "The nine numbers" (tr, not ${what^}: macOS has bash 3.2)
-            what="$(printf '%s' "${what:0:1}" | tr '[:lower:]' '[:upper:]')${what:1}"
+            local number=$1 author=$2 merged=$3 title=$4 closes=$5 files doc try before n suf open past pick text more
+            local body total around prs talked headline said
+            body=$(gh api "repos/$REPO/pulls/$number" --jq '.body // ""') || return
             files=$(gh api --paginate "repos/$REPO/pulls/$number/files?per_page=100" --jq '.[] | select(.status != "removed") | .filename') || return
+            # what changed, in their words: the description's first real sentence (no headings, template comments,
+            # checklists or bare "Fixes #N" lines), or the main file it touched when the description says nothing
+            said=$(BODY="$body" FILES="$files" python3 -c '
+          import os, re
+          body = re.sub(r"<!--.*?-->", "", os.environ["BODY"], flags=re.S)
+          skip = re.compile(r"^(#+\s|_requested by|assisted-by|co-authored-by|tests?:|- \[|\* \[|\||```|---|https?://\S+$|\*\*[^*]+\*\*:?$|.{0,80}:$)", re.I)
+          ref = re.compile(r"^(fix(es|ed)?|close[sd]?|resolve[sd]?|part of|refs?):?(\s*,?\s*(and\s+)?[\w./-]*#\d+)+\.?$", re.I)
+          lead = re.compile(r"^((fix(es|ed)?|close[sd]?|resolve[sd]?)\s+[\w./-]*#\d+[.,;]?\s*)+", re.I)
+          out, text, para = "", "", []
+          fenced = False
+          for line in body.splitlines() + [""]:
+              t = line.strip().lstrip("> ").strip()
+              if t.startswith(("```", "~~~")):
+                  fenced = not fenced  # a code block (a command, a log) is never their description
+                  t = ""
+              elif fenced:
+                  t = ""
+              if re.match(r"^[-*+] +\[[ xX]\]", t):
+                  t = ""  # a checklist item is never their description
+              bullet = re.match(r"^[-*+] +", t)
+              t = t[bullet.end():] if bullet else t
+              # a lone word like "Summary" is a heading; a short sentence like "Handle EOF." is fine
+              keep = t and not skip.match(t) and not ref.match(t) and (len(t.split()) > 2 or para or t[-1] in ".!?")
+              if keep and not (bullet and para):
+                  para.append(t)
+                  if not bullet:
+                      continue
+              if para:  # a paragraph ended: use it unless it was only "Closes #N"
+                  text = lead.sub("", " ".join(para)).strip()
+                  para = [t] if keep else []
+                  if text:
+                      break
+          if not text and para:
+              text = lead.sub("", " ".join(para)).strip()
+          text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+          text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+          text = re.sub(r"\s+", " ", text).strip()
+          if text:
+              first = re.split(r"(?<=[.!?])\s+(?=[A-Z`(])", text)[0]
+              first = first[:-1] + "." if first.endswith(":") else first
+              if len(first) > 280:
+                  first = first[:280].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+              out = "> " + first.replace("@", "@​")
+          else:
+              code = [f for f in os.environ["FILES"].splitlines() if f.strip() and not re.search(r"(^|/)(tests?|spec)/|(^|/)test_|_test\.|\.test\.", f)]
+              if code:
+                  out = "It changes `" + code[0].rsplit("/", 1)[-1].replace("`", "") + "`."
+          print(out)
+          ' 2>/dev/null) || said=""
             try=""
             if [ -n "$PLAYGROUND" ] && grep -qE "$PLAYGROUND" <<<"$files"; then try=" [Try it in the playground]($PLAY_URL)."
             elif grep -q '^examples/' <<<"$files"; then try=" It's in the [examples]($TREE/examples) now."
@@ -118,19 +168,35 @@ jobs:
               doc=$(grep -iE '(^docs/|\.md$)' <<<"$files" | head -n 1)
               try=" It's in [${doc##*/}](${TREE%/tree/main}/blob/main/$doc) now."
             fi
-            # merged before this one, so the count is right even before search has seen this merge
+            # merged before this one, so the counts are right even before search has seen this merge: here (for the
+            # profile-art milestones) and across all of the owner's repos (for the headline)
             before=$(gh api -X GET search/issues -f q="repo:$REPO author:$author is:pull-request is:merged merged:<$merged" --jq .total_count) || return
             n=$((before + 1))
-            case $((n % 100)) in 11|12|13) suf=th ;; *) case $((n % 10)) in 1) suf=st ;; 2) suf=nd ;; 3) suf=rd ;; *) suf=th ;; esac ;; esac
-            case $n in
-              1) text="Merged. $NAME officially has one more contributor who isn't me or a robot." ;;
-              5) text="Merged. That's five here, so you're not really visiting anymore." ;;
-              10) text="Merged. Ten pull requests. I've run out of clever ways to say it, so here's the plain one." ;;
-              *) text="Merged, your $n$suf here." ;;
-            esac
-            text="$text **$what** made it in${closes:+ and closes #${closes// /, #}}.$try"
-            if [ -n "$RELEASE_NOTE" ]; then text="$text $RELEASE_NOTE"; fi
-            if [ "$n" -eq 1 ]; then text="$text Thanks @$author, clean work."; else text="$text Thanks @$author."; fi
+            total=$(gh api -X GET search/issues -f q="user:$OWNER_LOGIN author:$author is:pull-request is:merged merged:<$merged" --jq .total_count) || return
+            total=$((total + 1))
+            # everything else they've done in the owner's repos (issues and PRs opened, other people's issues answered),
+            # to tell a stranger from a regular
+            around=$(gh api -X GET search/issues -f q="user:$OWNER_LOGIN author:$author is:issue" --jq .total_count) || return
+            prs=$(gh api -X GET search/issues -f q="user:$OWNER_LOGIN author:$author is:pull-request" --jq .total_count) || return
+            talked=$(gh api -X GET search/issues -f q="user:$OWNER_LOGIN commenter:$author is:issue -author:$author" --jq .total_count) || return
+            around=$((around + prs - total + talked))
+            case $((total % 100)) in 11|12|13) suf=th ;; *) case $((total % 10)) in 1) suf=st ;; 2) suf=nd ;; 3) suf=rd ;; *) suf=th ;; esac ;; esac
+            if [ "$n" -eq 5 ]; then headline="Merged. Five here, so you're not really visiting anymore."
+            elif [ "$n" -eq 10 ]; then headline="Merged. Ten here. I've run out of clever ways to say it, so here's the plain one."
+            elif [ "$total" -eq 1 ] && [ "$around" -ge 3 ]; then headline="Merged. Your first, which feels late given how much you've already done around here."
+            elif [ "$total" -eq 1 ]; then headline="Merged, your first one. Clean work."
+            else headline="Merged, your $total$suf across these repos."
+            fi
+            text="$headline Thanks @$author."
+            if [ -n "$said" ]; then text="$text
+
+          $said"; fi
+            more="${closes:+Closes #${closes// /, #}.}$try"
+            if [ -n "$RELEASE_NOTE" ]; then more="$more $RELEASE_NOTE"; fi
+            more="${more# }"
+            if [ -n "$more" ]; then text="$text
+
+          $more"; fi
             case $n in 1|5|10) text="$text
 
           It also earned a permanent gene in the [profile art](https://github.com/connabyss/connabyss/blob/art/DNA.md), credited to you. You can watch it in the [Machine Room](https://connabyss.github.io/room/)." ;; esac
