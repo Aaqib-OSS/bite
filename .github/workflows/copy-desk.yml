@@ -1,0 +1,57 @@
+name: Copy Desk
+
+# The house copy editor (.github/copy_desk.py): on every new or edited issue, pull request, review and comment by
+# CH or one of his bots, it fixes doubled "Generated with/by Claude Code" sign-offs, UK spellings and stray "#N"
+# in place, and keeps one note listing what it can't fix (missing 3-line lesson, dead links, robot leftovers,
+# Claude-coded tics). Outside contributors' words are never touched. Plain code, no AI, no key.
+#
+# CH's other repos call this same file (`uses: connabyss/bite/.github/workflows/copy-desk.yml@main`), so a fix
+# here reaches all of them. Its edits use GITHUB_TOKEN, which never starts another workflow, so no bot loops.
+# Off switch, per repo: set the repository variable COPY_DESK_OFF to true.
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+  pull_request:
+    types: [opened, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited]
+  pull_request_review_comment:
+    types: [created, edited]
+  workflow_call:
+
+permissions: {}
+
+concurrency:
+  # one run per comment/body at a time; a newer edit replaces an older run that hasn't started
+  group: copy-desk-${{ github.repository }}-${{ github.event.comment.id || github.event.review.id || github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name }}
+
+jobs:
+  desk:
+    if: >-
+      github.repository_owner == 'connabyss' && vars.COPY_DESK_OFF != 'true' &&
+      contains(fromJSON('["connabyss", "night-clerk-bite[bot]", "connabyss-bots[bot]", "claude[bot]"]'),
+               github.event.comment.user.login || github.event.review.user.login ||
+               github.event.pull_request.user.login || github.event.issue.user.login)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write       # the ledger on the copy-desk branch
+      issues: write         # fix issue text and comments, keep the note
+      pull-requests: write  # fix pull request text, reviews and review comments
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: connabyss/bite
+          ref: main  # always main's copy: never code from a pull request with this job's write token
+          sparse-checkout: .github/copy_desk.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read it like a copy editor
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # before the first merge main has no copy yet: say so instead of failing
+        run: |
+          if [ -f .github/copy_desk.py ]; then python3 .github/copy_desk.py event
+          else echo "Copy Desk isn't on main yet; nothing to do"; fi
