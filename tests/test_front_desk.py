@@ -716,3 +716,12 @@ def test_a_wait_shown_from_an_old_answer_never_rings():
     desk = Behind(ring_works=True)
     _, ring = fd.run(desk, False, False, now=NOW, ring_on=True)
     assert ring == [] and desk.rang == []
+
+
+def test_a_robot_log_nobody_needs_to_pick_up_stays_off_the_board():
+    # 12-11: "Night shift report (kit trial)" (bite 390, trawl 150, PF 167) is a log the night shift keeps editing
+    log = {"user": {"login": "github-actions[bot]"}, "state": "open", "title": "Night shift report (kit trial)",
+           "created_at": at(60).strftime("%Y-%m-%dT%H:%M:%SZ"), "body": "Tonight: 0 merged."}
+    assert not fd.robot_opened(log, NOW) and fd.robot_opened(dict(log, title="Listings out of date"), NOW)
+    # a log that would otherwise be flagged (offered as a starter) is still left alone
+    assert fd.robot_issue_flags(PF_179) != [] and fd.robot_issue_flags(dict(PF_179, title=log["title"])) == []

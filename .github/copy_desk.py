@@ -615,7 +615,8 @@ def starter_flags(text, facts, repo="connabyss/none"):
                 continue
             seen.add((r.lower(), num))
             info = facts.issue(r, num)
-            if not info:
+            # a pull request isn't offered as a starter ("newest contributor: PR 166"), even when it's merged
+            if not info or info.get("pull_request"):
                 continue
             label = f"issue {num}" if r.lower() == repo.lower() else f"{r}#{num}"
             if info.get("state") == "closed":
@@ -704,7 +705,7 @@ class GitHub:
         return _cache[n]
 
     def issue_at(self, repo, n, _cache={}):
-        """{"state", "assignees", "user"} for issue or PR n in repo, False if there's none, None if unsure."""
+        """{"state", "assignees", "user", "pull_request"} for issue or PR n in repo, False if there's none, None if unsure."""
         key = (repo.lower(), n)
         if key not in _cache:
             try:
@@ -712,7 +713,8 @@ class GitHub:
                 if not isinstance(it, dict) or "state" not in it:
                     raise ValueError("not an issue")
                 _cache[key] = {"state": it.get("state"), "user": (it.get("user") or {}).get("login", ""),
-                               "assignees": [a["login"] for a in it.get("assignees") or []]}
+                               "assignees": [a["login"] for a in it.get("assignees") or []],
+                               "pull_request": bool(it.get("pull_request"))}
             except urllib.error.HTTPError as e:
                 _cache[key] = False if e.code in (404, 410) else None
             except (urllib.error.URLError, OSError, ValueError):

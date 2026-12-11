@@ -93,13 +93,18 @@ def is_outside(login):
     return bool(login) and login not in ANSWERERS and login not in cd.OWNERS and not is_bot(login)
 
 
+# robot issues that are logs a robot keeps editing, not asks: nobody needs to pick them up (12-11, the night shift
+# kit trial's report sat at the top of the board in all three repos)
+QUIET_TITLES = {"Night shift report (kit trial)"}
+
+
 def robot_opened(item, now):
     """True for an open issue a robot filed in the last RING_WITHIN_HOURS: it wakes the check-in like a waiting
     person does, because nobody else reads it (12-11: "Listings out of date" sat until CH found it). The board
     itself is left out."""
     who = (item.get("user") or {}).get("login")
     return (is_bot(who) and not item.get("pull_request") and item.get("state") == "open"
-            and item.get("title") != TITLE and minutes(now, parse(item["created_at"])) <= RING_WITHIN_HOURS * 60)
+            and item.get("title") != TITLE and item.get("title") not in QUIET_TITLES and minutes(now, parse(item["created_at"])) <= RING_WITHIN_HOURS * 60)
 
 
 def last_word(posts, closed=False, closed_at=None, close_answers=True):
@@ -197,7 +202,8 @@ def raw_body(body):
 
 def robot_issue_flags(issue):
     """What a stranger (or CH) would trip on in one open issue a robot filed."""
-    if (issue.get("user") or {}).get("login") not in ROBOTS or issue.get("pull_request"):
+    if ((issue.get("user") or {}).get("login") not in ROBOTS or issue.get("pull_request")
+            or issue.get("title") in QUIET_TITLES):
         return []
     flags = []
     title, body = issue.get("title") or "", issue.get("body") or ""
