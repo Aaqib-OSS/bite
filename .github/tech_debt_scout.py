@@ -7,6 +7,7 @@ Local dry run: GITHUB_REPOSITORY=connabyss/bite python .github/tech_debt_scout.p
 """
 
 import ast
+import datetime as dt
 import json
 import os
 import subprocess
@@ -20,6 +21,8 @@ FOOTER = "\n\n<sub>This note is automatic, from the tech-debt-scout workflow.</s
 LABEL = "good first issue"
 BOT = "github-actions[bot]"  # who posts as the workflow's GITHUB_TOKEN; only its issues count as the scout's
 
+def parse(ts):
+    return dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 def longest_function(root):
     """The longest function under root, skipping SKIP folders and files Python can't parse:
@@ -116,8 +119,8 @@ def already_open(repo, mark):
 
 
 def scout(repo, root, dry):
-    """Files one starter issue for the longest function, unless the scout already has one open for it.
-    Returns what it did: ("none", None), ("open", number), ("dry", None) or ("new", number)."""
+    """Files one starter issue for the longest function, unless the scout already has one open or recently closed for it.
+    Returns what it did: ("none", None), ("open", number), ("closed", number), ("dry", None) or ("new", number)."""
     found = longest_function(root)
     if found is None:
         return "none", None
@@ -125,6 +128,9 @@ def scout(repo, root, dry):
     n = already_open(repo, marker(path, node))
     if n:
         return "open", n
+    closed = recently_closed(repo, marker(path, node))
+    if closed:
+        return "closed", closed
     if dry:
         print(f"--- would file: {title(path, node, length)}\n{issue_body(path, node, length, repo)}")
         return "dry", None
@@ -140,13 +146,23 @@ def scout(repo, root, dry):
     return "new", issue["number"]
 
 
+def recently_closed(repo, mark, days=90):
+    """The number of a scout issue for this marker that was closed in the last `days` days, or None."""
+    now = dt.datetime.now(dt.timezone.utc)
+    for issue in pages(f"repos/{repo}/issues?state=closed"):
+        if "pull_request" in issue or (issue.get("user") or {}).get("login") != BOT or not issue.get("closed_at"):
+            continue
+        if mark in (issue.get("body") or "") and (now - parse(issue["closed_at"])).days < days:
+            return issue["number"]
+    return None
+
 def main(argv):
     if os.environ.get("TECH_DEBT_OFF", "").lower() == "true":
         print("TECH_DEBT_OFF is true: doing nothing.")
         return 0
     repo = os.environ["GITHUB_REPOSITORY"]
     what, n = scout(repo, Path(__file__).resolve().parent.parent, "--dry-run" in argv)
-    print({"none": "no functions found", "open": f"already open: #{n}", "dry": "dry run, nothing filed",
+    print({"none": "no functions found", "open": f"already open: #{n}", "closed": f"closed recently, skipped: #{n}", "dry": "dry run, nothing filed",
            "new": f"filed #{n}"}[what])
     return 0
 
