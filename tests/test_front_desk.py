@@ -27,11 +27,16 @@ def test_a_strangers_post_nobody_answered_is_waiting():
 def test_a_reply_from_our_side_or_closing_answers_it():
     assert fd.last_word([("stranger", at(60), "hi"), ("connabyss", at(30), "on it")]) is None
     assert fd.last_word([("stranger", at(60), "hi"), ("claude[bot]", at(30), "on it")]) is None
-    # a merge or a close is not a reply: Mohamed's comment on his merged PR still waits for a person (12-11)
-    assert fd.last_word([("mohamed", at(60), "pushed the fix")], closed=True, closed_at=at(10))[0] == "mohamed"
+    # a merge or close answers the PR itself and a plain "pushed the fix" (12-11: merged PRs and claimed issues
+    # showed as people waiting), but never a question asked before it
+    opened = ("mohamed", at(90), "fix: the room's run count?")
+    assert fd.last_word([opened, ("mohamed", at(60), "pushed the fix")], closed=True, closed_at=at(10)) is None
+    assert fd.last_word([opened], closed=True, closed_at=at(10)) is None  # the PR's own post, even with a "?"
+    asked = [opened, ("mohamed", at(60), "pushed the fix, does it look ok?")]
+    assert fd.last_word(asked, closed=True, closed_at=at(10))[0] == "mohamed"
     assert fd.last_word([("stranger", at(5), "it still crashes")], closed=True, closed_at=at(10))[0] == "stranger"
     # ... and neither is a bot's thank-you after the merge
-    merged = [("mohamed", at(60), "pushed the fix"), ("github-actions[bot]", at(9), "Thanks for the PR!")]
+    merged = [opened, ("mohamed", at(60), "pushed the fix, ok?"), ("github-actions[bot]", at(9), "Thanks for the PR!")]
     assert fd.last_word(merged, closed=True, closed_at=at(10)) == ("mohamed", at(60), True)
     # a wait that started days before the close is history, not a live wait
     assert fd.last_word([("stranger", at(5 * 1440), "hi")], closed=True, closed_at=at(10)) is None
@@ -306,16 +311,18 @@ def test_a_pull_request_merged_days_ago_drops_off_the_board_even_from_the_cache(
 
         def posts_for(self, item):
             return "connabyss/trawl", [("200msEthan", fd.parse(item["created_at"]), "here it is"),
+                                       ("200msEthan", fd.parse(item["created_at"]) + timedelta(minutes=5), "ok?"),
                                        ("github-actions[bot]", fd.parse(item["closed_at"]), "Merged!")]
 
     out, cache = Fake(None).waiting(NOW, {})
     assert out == {} and cache[pr["html_url"]][1] == "200msEthan"  # the cache keeps the real answer
-    cached = {pr["html_url"]: [pr["updated_at"], "200msEthan", "2026-12-06T07:00:00+00:00", True, False]}
+    cached = {pr["html_url"]: [pr["updated_at"], "200msEthan", "2026-12-06T07:00:00+00:00", True, False,
+                                fd.WAIT_RULE]}
     assert Fake(None).waiting(NOW, cached)[0] == {}
     fresh = dict(pr, created_at="2026-12-11T04:00:00Z", closed_at="2026-12-11T05:00:00Z",
                  updated_at="2026-12-11T05:00:00Z")  # merged an hour ago
     Fake.search = lambda self, q: [fresh] if "is:pr" in q else []
-    assert fresh["html_url"] in Fake(None).waiting(NOW, {})[0]  # a merge alone still isn't a reply
+    assert fresh["html_url"] in Fake(None).waiting(NOW, {})[0]  # a merge doesn't answer a question asked before it
     # a stranger's NEW question on a thread closed days ago is a person waiting: it stays, and can ring
     follow = dict(pr, created_at="2026-12-11T05:30:00Z", updated_at="2026-12-11T05:30:00Z")
     Fake.search = lambda self, q: [follow] if "is:pr" in q else []
@@ -332,9 +339,11 @@ def test_the_board_shows_five_plain_rows_and_folds_the_rest():
                       "older": [("trawl PR 100", "o", "200msEthan has waited 5 days for a reply. Owner: check-in")],
                       "robots": [], "slips": []}, {}, NOW)
     table = [ln for ln in body.splitlines() if ln.startswith("| [")]
-    assert len(table) == fd.SHOWN and table[0].startswith("| [bite PR 1](c)")  # red checks first
-    assert table[0].endswith("red check: test. For: dongheun89 (Claude helps) |")
-    assert "**9 need a look now:**" in body and "<summary>5 more (older waits and smaller things)</summary>" in body
+    # people first (12-11: a stranger waiting a day sat folded under 20 robot rows), then red checks
+    assert len(table) == fd.SHOWN and table[0].startswith("| [trawl PR 0](u0)")
+    assert "**10 need a look now:**" in body and "<summary>5 more (older waits and smaller things)</summary>" in body
+    assert body.index("trawl PR 100") < body.index("bite PR 1")
+    assert "- [bite PR 1](c): red check: test. For: dongheun89 (Claude helps)" in body
     assert "Owner:" not in body and "check-in" not in body and "CH load" not in body
     folded = fd.render({"ci": [("trawl PR 9", "c", f"red check: test. Owner: someone{k}, with a hint from check-in")
                                for k in range(7)]}, {}, NOW)
@@ -598,3 +607,63 @@ def test_a_failed_overdue_check_keeps_the_last_overdue_rows_and_cache():
     state = json.loads(fd.STATE_RE.findall(body)[-1])
     assert state["slow"]["overdue"] == [row] and state["crons"] == old_state["crons"]
     assert "trawl nightly" in body
+
+
+def test_a_robot_that_pings_ch_often_is_one_row_not_twenty():
+    # 12-11 first live pass after 406: 20 rows of the same Night Clerk ping folded under the real waits
+    def comment(n, minutes_ago):
+        return {"created_at": at(minutes_ago).strftime("%Y-%m-%dT%H:%M:%SZ"), "user": {"login": "night-clerk-bite[bot]"},
+                "body": "@connabyss a file only you can OK", "html_url": f"https://github.com/connabyss/bite/pull/{n}",
+                "issue_url": f"https://api.github.com/repos/connabyss/bite/issues/{n}"}
+
+    class Fake(fd.Desk):
+        def pages(self, path, cap=None, strict=False):
+            return [comment(n, 60 + n) for n in range(20)]
+
+    desk = Fake(None)
+    rows = desk.slips([{"name": "bite", "full_name": "connabyss/bite"}], NOW)
+    assert len(rows) == 1 and len(desk.ch_asks) == 20
+    assert rows[0][0] == "night-clerk-bite pings" and rows[0][1].endswith("/pull/0")  # the newest one
+    assert "pinged CH 20 times in the last day" in rows[0][2]
+
+
+def test_a_new_weekly_robot_has_not_missed_a_run_yet():
+    import base64
+    weekly = base64.b64encode(b'on:\n  schedule:\n    - cron: "41 7 * * 1"\n').decode()
+
+    class Fake(fd.Desk):
+        def call(self, method, path, body=None):
+            if path.endswith("/actions/workflows?per_page=100"):
+                return {"workflows": [{"id": 5, "name": "docs keeper", "state": "active", "updated_at": "u",
+                                       "path": ".github/workflows/d.yml", "created_at": created["at"]}]}
+            if "/contents/" in path:
+                return {"content": weekly}
+            return {"workflow_runs": []}
+
+    repos = [{"name": "trawl", "full_name": "connabyss/trawl"}]
+    created = {"at": (NOW - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")}  # added 3 days ago
+    assert Fake(None).overdue(repos, NOW, {})[0] == []
+    created["at"] = (NOW - timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")  # two Mondays came and went
+    assert "has never run" in Fake(None).overdue(repos, NOW, {})[0][0][2]
+
+
+def test_a_wait_cached_under_the_old_rule_is_read_again():
+    # CodeRabbit on 409: the cache lives in the board, so a merged PR saved as "waiting" by the old rule kept
+    # showing (and could ring) until it aged out
+    pr = {"html_url": "https://github.com/connabyss/connabyss/pull/88", "number": 88, "state": "closed",
+          "title": "fix(room)", "user": {"login": "mohamednabel91"}, "pull_request": {},
+          "repository_url": "https://api.github.com/repos/connabyss/connabyss",
+          "created_at": "2026-12-11T02:00:00Z", "updated_at": "2026-12-11T04:12:00Z",
+          "closed_at": "2026-12-11T03:38:00Z", "comments": 1}
+
+    class Fake(fd.Desk):
+        def search(self, q):
+            return [pr] if "is:pr" in q else []
+
+        def posts_for(self, item):
+            return "connabyss/connabyss", [("mohamednabel91", fd.parse(item["created_at"]), "the fix"),
+                                           ("github-actions[bot]", fd.parse("2026-12-11T04:12:00Z"), "Merged!")]
+
+    old = {pr["html_url"]: [pr["updated_at"], "mohamednabel91", "2026-12-11T02:00:00+00:00", True, False]}
+    out, cache = Fake(None).waiting(NOW, old)
+    assert out == {} and cache[pr["html_url"]][1] is None and cache[pr["html_url"]][-1] == fd.WAIT_RULE
