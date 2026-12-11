@@ -1407,3 +1407,85 @@ def test_a_review_list_read_to_its_cap_never_reads_as_no_notes():
     gh.reviews = [{"user": {"login": "coderabbitai[bot]"}, "commit_id": SHA}] * 1000
     st, _, _ = sort_pass(gh)
     assert not [c for c in gh.calls if c[0] == "PUT"] and st["sorted"]["board"][0]["bucket"] == "hold"
+
+
+def test_the_fast_lane_never_says_opened_as_you_on_someone_elses_pr_and_names_the_real_reason():
+    # connabyss/connabyss PR 88: mohamednabel91's PR got "this one needs you: opened as you", because the
+    # watched list kept no author and the ping assumed every profile PR was CH's.
+    class Files(GH):
+        def pages(self, path, limit=10):
+            if path.endswith("/pulls/88/files"):
+                return [{"filename": ".github/scripts/room/room.py"}, {"filename": "tests/test_room.py"}]
+            if path.endswith("/files"):
+                return [{"filename": "README.md"}]
+            return super().pages(path, limit)
+    gh = Files({})
+    st, cfg = {}, {**CFG, "pr_watch_repos": ["connabyss/connabyss"]}
+    found = [issue(88, "fix(room)", login="mohamednabel91", pull_request={}, created="2026-12-11T01:00:00Z"),
+             issue(81, "feat(profile)", login="connabyss", pull_request={}, created="2026-12-11T01:00:00Z")]
+    so.issues(cfg, st, NOW, print, lambda r: Issues({"connabyss/connabyss": found}))
+    assert [p["author"] for p in st["issues"]["prs"]] == ["mohamednabel91", "connabyss"]
+    watched = [{**p, "opened": NOW - 7200} for p in st["issues"]["prs"]]
+    sent = so.nudge(CFG, {"issues": {"prs": watched}}, NOW, print, lambda r: gh, "connabyss", lambda: False)
+    assert len(sent) == 2
+    theirs, mine = (c[2]["body"] for c in gh.calls)
+    assert "opened as you" not in theirs and "Your PR" not in theirs and "under your name" not in theirs
+    assert theirs.startswith("@connabyss mohamednabel91's PR (an outside contributor) changes "
+                             ".github/scripts/room/room.py, a file only you can OK. Review it, then merge or close it.")
+    assert mine.startswith("@connabyss Your PR is still open, and nothing on this repo merges by itself. "
+                           "Merge or close it. Our tools opened it under your name")
+
+
+def test_the_nudge_text_never_guesses_whose_pr_it_is_and_says_why_in_plain_words():
+    assert so.nudge_text({"repo": "connabyss/connabyss", "pr": 1}, "connabyss").startswith("This PR is still open")
+    held = {"repo": REPO, "pr": 2, "bucket": "hold", "author": "connabyss", "kind": "ch_files",
+            "why": "touches .github/copy_desk.py, which needs CH's OK in his own words"}
+    said = so.nudge_text(held, "connabyss")
+    assert said == "Your PR changes .github/copy_desk.py, a file only you can OK. Review it, then merge or close it."
+    assert "CH" not in said  # it talks to CH, so never about him in the third person
+    ci = so.nudge_text({**held, "author": "newbie", "kind": "ci", "why": "first-time contributor: ..."}, "connabyss")
+    assert ci.startswith("newbie's PR (an outside contributor) comes from a first-time contributor")
+    assert so.nudge_text({**held, "author": "dependabot[bot]", "kind": "label", "why": "labeled 'hold'"},
+                         "connabyss") == ("dependabot[bot]'s PR is labeled 'hold', so the night shift won't touch it."
+                                          " Lift the label or close it.")
+
+
+def test_the_ping_says_who_opened_a_watched_pr_when_it_isnt_ch():
+    prs = [{"repo": "connabyss/connabyss", "pr": 88, "title": "fix(room)", "url": "u", "opened": NOW - 60,
+            "author": "mohamednabel91"},
+           {"repo": "connabyss/connabyss", "pr": 81, "title": "feat", "url": "v", "opened": NOW - 60,
+            "author": "connabyss"}]
+    body = so.ping_body("connabyss", "Thu", [], {}, now=NOW, watch_prs=prs)
+    assert "fix(room), by mohamednabel91, open 0 h" in body and "feat, open 0 h" in body
+
+
+def test_the_nudge_text_keeps_file_names_with_spaces_whole():
+    held = {"repo": REPO, "pr": 2, "bucket": "hold", "author": "connabyss", "kind": "ch_files",
+            "why": so.ch_files([{"filename": ".github/workflows/night shift.yml"}])}
+    assert so.nudge_text(held, "connabyss").startswith("Your PR changes .github/workflows/night shift.yml, a file")
+    bump = so.ch_files([{"filename": "my app/package.json", "patch": '+  "version": "2.0.0"'}])
+    assert so.nudge_text({**held, "why": bump}, "connabyss").startswith(
+        "Your PR changes the version in my app/package.json, which makes a release. Plan the release.")
+
+
+def test_the_public_reader_adds_its_page_query_with_the_right_separator(monkeypatch):
+    seen = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"[]"
+
+    def urlopen(req, timeout):
+        seen.append(req.full_url)
+        return Answer()
+    monkeypatch.setattr(so.urllib.request, "urlopen", urlopen)
+    so.Public().pages("/repos/o/r/pulls/1/files", 1)
+    so.Public().pages("/repos/o/r/issues?state=open", 1)
+    assert seen == ["https://api.github.com/repos/o/r/pulls/1/files?per_page=100&page=1",
+                    "https://api.github.com/repos/o/r/issues?state=open&per_page=100&page=1"]

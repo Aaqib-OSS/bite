@@ -345,7 +345,10 @@ GitHub never notifies him about them. Every ping lists the ones still open, with
 
 **The fast lane**: a PR only CH can move (held for his OK, or open on `pr_watch_repos`) doesn't wait for 10 PM.
 Once it has waited `nudge_after_hours` (1), the bot @mentions him on it, once per PR, never again. Where the app
-can't comment (the site), the mention goes on the ping issue with the link.
+can't comment (the site), the mention goes on the ping issue with the link. The mention says, in plain words,
+whose PR it is (by the author GitHub has on record: "Your PR" only when CH opened it, "This PR" when nobody's on
+record), why only CH can move it (the file only he can OK, the site, a hold label, a first CI run) and the one
+thing to do. On someone else's PR it never says "your PR".
 
 ```json
 "jobs": {"night_shift": true, "night_sort": true},

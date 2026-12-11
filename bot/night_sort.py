@@ -578,7 +578,8 @@ class Public:
     def pages(self, path, limit=10):
         out = []
         for page in range(1, limit + 1):
-            req = urllib.request.Request(f"https://api.github.com{path}&per_page=100&page={page}",
+            sep = "&" if "?" in path else "?"
+            req = urllib.request.Request(f"https://api.github.com{path}{sep}per_page=100&page={page}",
                                          headers={"Accept": "application/vnd.github+json",
                                                   "User-Agent": "night-clerk"})
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -623,7 +624,7 @@ def issues(cfg, st, now, log, gh_for, stopped=lambda: False, public=None):
                 if repo in pr_repos:
                     prs.append({"repo": repo, "pr": i["number"], "title": i.get("title", ""),
                                 "url": i.get("html_url", ""), "opened": stamp(i.get("created_at")),
-                                "draft": bool(i.get("draft"))})
+                                "draft": bool(i.get("draft")), "author": (i.get("user") or {}).get("login", "")})
                 continue
             if repo not in sort_repos or not bot_issue(i) or STANDING.search(i.get("title") or "") \
                     or (repo, i.get("number")) in skip:
@@ -644,7 +645,41 @@ def age(seconds):
 NUDGE_MARK = "<!-- night-shift:nudge -->"
 
 
-def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False):
+def nudge_text(b, owner, files=""):
+    """The fast-lane ping in plain words: whose PR it is, why only CH can move it, and what to do. Pure. Never
+    guesses the author: a PR with no author on record is "This PR", and "your PR" only when CH really opened it
+    (bite #384 assumed every watched PR was CH's, so an outside PR got "opened as you")."""
+    who = (b.get("author") or "").strip()
+    if who.lower() == owner.lower():
+        whose = "Your PR"
+    elif who:
+        whose = f"{who}'s PR" if who.endswith("[bot]") else f"{who}'s PR (an outside contributor)"
+    else:
+        whose = "This PR"
+    why, kind = b.get("why") or files or "", b.get("kind")
+    path = re.search(r"touches (.+?), which needs", why)
+    version = re.search(r"changes the version in (.+?): that's a release", why)
+    if kind == "site" or (not b.get("bucket") and b.get("repo") in SITE_REPOS):
+        reason, todo = "is on the site, where a merge deploys, so only you can merge it", "Merge or close it"
+    elif path:
+        reason, todo = f"changes {path.group(1)}, a file only you can OK", "Review it, then merge or close it"
+    elif version:
+        reason, todo = f"changes the version in {version.group(1)}, which makes a release", "Plan the release"
+    elif kind == "label":
+        reason, todo = f"is {why}, so the night shift won't touch it", "Lift the label or close it"
+    elif kind == "ci":
+        reason = "comes from a first-time contributor, and GitHub won't run its CI until you approve it"
+        todo = "Approve its first CI run on the Checks tab"
+    elif not b.get("bucket"):  # pr_watch_repos: nothing merges there by itself
+        reason, todo = "is still open, and nothing on this repo merges by itself", "Merge or close it"
+    else:
+        reason, todo = f"is waiting on you ({why})" if why else "is waiting on you", act(why)
+    note = " Our tools opened it under your name, so GitHub never notified you." \
+        if whose == "Your PR" and not b.get("bucket") else ""
+    return f"{whose} {reason}. {todo}.{note}"
+
+
+def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False, public=None):
     """Don't make CH wait for 10 PM when only he can move a PR: one @mention per PR, right away, once it has
     waited nudge_after_hours (1). Covers PRs held for his OK and every open PR on pr_watch_repos (the profile and
     the site, which nothing else ever notifies him about). On a repo the app can't comment on, the mention goes on
@@ -664,8 +699,17 @@ def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False):
             continue
         if b.get("draft") or not b.get("opened") or now - b["opened"] < after:
             continue
-        why = b.get("why") or "opened as you, so GitHub never told you"
-        body = f"@{owner} this one needs you: {why}. {NUDGE_MARK}"
+        files = ""
+        if not b.get("bucket") and b["repo"] not in SITE_REPOS:  # a watched PR: its files say why it needs CH
+            path = f"/repos/{b['repo']}/pulls/{b['pr']}/files"
+            for reader in ("app", "public"):
+                try:
+                    files = ch_files((gh_for(b["repo"]) if reader == "app" else public or Public()).pages(path, 3))
+                    break
+                except (urllib.error.URLError, OSError, ValueError, KeyError, PermissionError):
+                    continue
+        said = nudge_text(b, owner, files)
+        body = f"@{owner} {said} {NUDGE_MARK}"
         if cfg.get("dry_run", True):
             log(f"night shift (dry run): would nudge {owner} on {key}")
         else:
@@ -681,7 +725,7 @@ def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False):
                     continue
                 gh_for(str(where["repo"]).lower()).call(
                     "POST", f"/repos/{str(where['repo']).lower()}/issues/{int(where['number'])}/comments",
-                    {"body": f"@{owner} {link(b)} {b.get('title', '')} needs you: {why}. {NUDGE_MARK}"})
+                    {"body": f"@{owner} {link(b)} {b.get('title', '')}: {said} {NUDGE_MARK}"})
             log(f"night shift: nudged {owner} on {key}")
         done[key] = now
         out.append(key)
@@ -744,6 +788,12 @@ def local(now, cfg):
     return datetime.fromtimestamp(now, timezone(timedelta(hours=off)))
 
 
+def by(b, owner):
+    """", by @someone" for a PR someone other than CH opened; "" for his own or when nobody's on record."""
+    who = b.get("author") or ""
+    return f", by {who}" if who and who.lower() != owner.lower() else ""
+
+
 def link(x):
     short = x["repo"].split("/")[-1]
     return f"[{short} #{x['pr']}]({x['url']})" if x.get("url") else f"{short} #{x['pr']}"
@@ -776,7 +826,8 @@ def ping_body(owner, when, board, events, issue_board=(), unread=(), now=0, aler
         out += [f"- couldn't read {r}'s issues (is the app installed there?)" for r in unread] + [""]
     if watch_prs:  # profile and site PRs: opened as CH, so GitHub never notifies him about them
         out += [f"**Open on profile and site ({len(watch_prs)})**", ""]
-        out += [f"- {link(b)} {b['title']}{' (draft)' if b.get('draft') else ''}, open {age(now - b['opened'])}"
+        out += [f"- {link(b)} {b['title']}{' (draft)' if b.get('draft') else ''}"
+                f"{by(b, owner)}, open {age(now - b['opened'])}"
                 for b in watch_prs] + [""]
     if via_public:
         out += ["<sub>Read through GitHub's public API (the Night Clerk app isn't installed there): "
