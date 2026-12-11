@@ -62,6 +62,7 @@ FUSE_MINUTES = 10      # a stranger waiting this long rings the doorbell
 REMIND_MINUTES = 120   # ... and rings once more if still waiting this long
 LOOKBACK_DAYS = 7      # only items touched this recently
 CLOSED_DAYS = 2        # on a closed item, a wait that started this long before the close is history
+WAIT_BUDGET_SECONDS = 240  # reading waits stops here, well inside the job's time limit
 WAIT_RULE = 2  # bump when last_word changes: cached answers from an older rule are read again
 CLOSED_SHOWN_HOURS = 24  # and a closed item drops off the board this long after its close (no five-day-old merges)
 RING_WITHIN_HOURS = 24  # an older wait is on the board but doesn't wake anyone (the check-in's daily look has it)
@@ -362,7 +363,7 @@ class Incomplete(Exception):
 class Desk(cd.GitHub):
     def __init__(self, token, repo=HOME):
         super().__init__(token, repo)
-        self.errors = []
+        self.errors, self.stale = [], set()
         self.fixed = []      # (label, url, what) it fixed itself this pass
         self.ch_asks = []    # (robot, url) each time a robot pinged CH in the last day
 
@@ -371,6 +372,15 @@ class Desk(cd.GitHub):
         if got.get("errors"):
             raise Incomplete(f"GraphQL: {got['errors'][0].get('message', got['errors'])}")
         return got.get("data") or {}
+
+    def out_of_time(self):
+        if not any(e.startswith("out of time") for e in self.errors):
+            self.errors.append("out of time reading waits; the rest are read on the next pass")
+
+    @staticmethod
+    def clock():
+        import time
+        return time.monotonic()
 
     def pages(self, path, cap=5, strict=False):
         """Up to cap pages of 100. strict: raise Incomplete instead of returning a cut-off list."""
@@ -422,6 +432,7 @@ class Desk(cd.GitHub):
         """{key: ((label, url, text), since)} plus the new cache {key: [updated_at, who, at, bot]}."""
         since = (now - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
         out, new_cache = {}, {}
+        deadline = self.clock() + WAIT_BUDGET_SECONDS
         items = [i for kind in ("is:issue", "is:pr") for i in self.safely(
             f"search {kind}", lambda kind=kind: self.search(f"user:{OWNER} {kind} updated:>={since} archived:false"), [])]
         for item in items:
@@ -429,9 +440,20 @@ class Desk(cd.GitHub):
             hit = cache.get(key)
             new_robot = robot_opened(item, now)
             # an entry saved under an older waiting rule is read again, so a rule change shows on the next pass
-            if hit and hit[0] == item["updated_at"] and len(hit) > 5 and hit[5] == WAIT_RULE:
+            fresh = hit and hit[0] == item["updated_at"] and len(hit) > 5 and hit[5] == WAIT_RULE
+            late = self.clock() > deadline
+            if fresh or (late and hit and len(hit) > 4):
+                # out of time (12-11: a cold cache ran past the job's limit, so nothing was saved and every pass
+                # started cold again): an old answer stands in, kept as it was so the next pass reads it again
                 found = (hit[1], parse(hit[2]), hit[3]) if hit[1] else None
                 picked_up = hit[4]
+                if not fresh:
+                    new_cache[key] = hit
+                    self.stale.add(key)  # shown, but an old answer never rings anyone
+                    self.out_of_time()
+            elif late:
+                self.out_of_time()
+                continue
             else:
                 got = self.safely(key, lambda: self.posts_for(item), None)
                 if got is None:
@@ -440,8 +462,9 @@ class Desk(cd.GitHub):
                                   closed_at=parse(item["closed_at"]) if item.get("closed_at") else None)
                 # a robot's new issue is picked up once CH or Claude says anything on it
                 picked_up = any(who in ANSWERERS for who, _at, _b in got[1][1:])
-            new_cache[key] = [item["updated_at"]] + ([found[0], found[1].isoformat(), found[2]] if found else
-                                                      [None, None, False]) + [picked_up, WAIT_RULE]
+            if key not in new_cache:
+                new_cache[key] = [item["updated_at"]] + ([found[0], found[1].isoformat(), found[2]] if found else
+                                                          [None, None, False]) + [picked_up, WAIT_RULE]
             # checked every pass, after caching: the cache keeps the real answer (so a rollback of this rule needs no
             # cache flush), and only the board forgets a long-closed item
             if found and long_closed(item.get("closed_at"), found[1], now):
@@ -738,7 +761,8 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None):
         rows["slips"] = [tuple(r) for r in slow.get("slips", [])]
         rows["overdue"] = [tuple(r) for r in slow.get("overdue", [])]
         crons = state.get("crons", {})
-    ring_keys, rung = to_ring(waiting, state.get("rung", {}), now)
+    stale = getattr(desk, "stale", set())  # waits shown from an old answer this pass: a fresh read must ring
+    ring_keys, rung = to_ring({k: v for k, v in waiting.items() if k not in stale}, state.get("rung", {}), now)
     lines = [f"- [{row[0]}]({row[1]}): {row[2]}" for key, (row, _at) in ordered if key in ring_keys]
     if ring_keys and not dry:
         pr = desk.safely("doorbell", desk.doorbell, None) if ring_on else None

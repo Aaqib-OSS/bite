@@ -36,7 +36,7 @@ jobs:
     # its own board edits and rings are by github-actions, whose events never start workflows: no loops
     if: github.repository == 'connabyss/bite' && vars.FRONT_DESK_OFF != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15     # a cold cache reads every item once; the script stops reading waits after 4 minutes
     permissions:
       contents: read        # the scripts, other repos' workflow files
       issues: write         # the board and the Stranger sweep issue
