@@ -58,7 +58,7 @@ jobs:
     # rebuilds everything, so an older one waiting in line has nothing left to add.
     concurrency:
       group: welcome-keeper-main
-      cancel-in-progress: true
+      cancel-in-progress: false  # a run that's editing posts finishes and files its report; newer events wait
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

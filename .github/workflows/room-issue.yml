@@ -79,7 +79,9 @@ jobs:
           # A robot refused by GitHub (token, permission or secret) needs the owner's settings, not a stranger's
           # pull request, so it never becomes a starter issue. Its own report or the Machine Room board covers it.
           if [ -n "$RUN" ]; then
-            log="$(gh run view "${RUN##*/}" --repo "$REPO" --log-failed 2>/dev/null || true)"
+            if ! log="$(gh run view "${RUN##*/}" --repo "$REPO" --log-failed 2>/dev/null)"; then
+              echo "couldn't read the failed run's log, so can't rule out a permission failure: not filing"; exit 0
+            fi
             # grep reads all of it (a here-string, no -q): with pipefail an early exit could break the pipe.
             # Only GitHub's own refusal words count; a bare 403 can be a rate limit, which a stranger can't fix
             # either but which isn't a settings job.

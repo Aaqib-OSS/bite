@@ -46,6 +46,8 @@ def test_a_claim_in_a_comment_or_an_open_pr_takes_an_issue_off_the_shelf():
     assert wk.pr_refs([{"title": "feat: trace", "body": "Fixes #5. Closes https://github.com/x/y/issues/9"}], "x/y") == {5, 9}
     assert wk.pr_refs([{"title": "t", "body": "Closes https://github.com/other/p/issues/9"}], "x/y") == set()
     assert wk.pr_refs([{"title": "t", "body": "Answers points 3 to 5 from #151"}], "x/y") == set()  # a mention only
+    assert wk.pr_refs([{"title": "t", "body": "Fixes x/y#7"}], "x/y") == {7}             # the owner/repo#N form
+    assert wk.pr_refs([{"title": "t", "body": "Fixes other/p#7"}], "x/y") == set()
     freed = asks + [{"user": {"login": "github-actions[bot]", "type": "Bot"},
                      "body": "No pull request here for 10 days, so this one is open to everyone again."}]
     assert not wk.claimed(freed, "owner")                       # handed back by the stale-claims robot
@@ -135,6 +137,7 @@ def test_a_closed_issue_here_is_stale_but_a_closed_report_elsewhere_is_history()
     with _Swap(gh_or_none=lambda path: closed):
         assert "closed" in wk.check_link("https://github.com/x/y/issues/5", "x/y")
         assert wk.check_link("https://github.com/other/p/issues/335", "x/y") is None
+        assert wk.check_link("https://github.com/x/y/issues/127", "x/y", frozenset({127})) is None  # a finished hunt
     with _Swap(gh_or_none=lambda path: None):
         assert "doesn't exist" in wk.check_link("https://github.com/other/p/issues/335", "x/y")
 
@@ -170,6 +173,7 @@ def test_the_first_report_makes_its_label_then_the_issue():
     assert paths == ["repos/x/y/labels", "repos/x/y/issues"]          # label first; "already there" is fine
     assert calls[1][1]["labels"] == ["welcome-keeper"] and "assignees" not in calls[1][1]  # robots fix it, no ping
     assert calls[1][1]["title"] == wk.REPORT_TITLE and "stale link" not in wk.REPORT_TITLE
+    assert "a post it wouldn't show" in calls[1][1]["body"]  # a post the keeper couldn't touch still shows old links
     assert ".github/workflows/welcome-keeper.yml" in calls[1][1]["body"]  # so the Machine Room sees it's covered
     calls.clear()
     with _Swap(gh=fake_gh, pages=lambda path, limit=10: []):
@@ -305,6 +309,71 @@ def test_siege_line_says_plainly_when_only_the_house_robot_attacked():
     assert "2 attacks so far (1 held, 1 needed a look), all from my own robot" in wk.siege_line(issues, REPO)
     issues.append({"user": {"login": "alice", "type": "User"}, "labels": [{"name": "siege: held"}]})
     assert "from 1 person and my robot" in wk.siege_line(issues, REPO)
+
+
+def _run_main(cfg_posts, **swaps):
+    saved = {n: getattr(wk, n) for n in ("Facts", "open_report_text", "build", "links", "gh", "update_discussion",
+                                          "report")}
+    reports, real_cfg = [], wk.CONFIG
+    try:
+        wk.Facts = lambda repo, cfg: None
+        wk.open_report_text = lambda repo: ""
+        wk.build = lambda repo, cfg, facts, t: "new " + t
+        wk.links = lambda body: []
+        wk.gh = lambda path: {"body": "old", "node_id": "N" + path[-1]}
+        wk.update_discussion = lambda node, body: None
+        wk.report = lambda repo, problems, dry, unsure: reports.append(problems)
+        for k, v in swaps.items():
+            setattr(wk, k, v)
+        tmp = Path(tempfile.mkdtemp()) / "config.json"
+        tmp.write_text(json.dumps({"repo": "o/r", "posts": cfg_posts}), encoding="utf-8")
+        wk.CONFIG = tmp
+        return wk.main([]), reports
+    finally:
+        wk.CONFIG = real_cfg
+        for n, v in saved.items():
+            setattr(wk, n, v)
+
+
+def test_a_post_github_wont_show_doesnt_stop_the_others_or_the_report():
+    edits = []
+
+    def gh(path):
+        if path.endswith("/1"):
+            raise wk.subprocess.CalledProcessError(1, ["gh"], output="", stderr="Not Found (HTTP 404)")
+        return {"body": "old", "node_id": "N" + path[-1]}
+    code, reports = _run_main([{"discussion": 1, "template": "a.md"}, {"discussion": 2, "template": "b.md"}],
+                              gh=gh, update_discussion=lambda node, body: edits.append(node))
+    assert code == 1 and edits == ["N2"]
+    assert len(reports) == 1 and "wouldn't show it" in reports[0][0]
+    old = "- Discussion 1 (`a.md`): https://github.com/o/r/issues/5 (issue 5 is closed (completed))"
+    code, reports = _run_main([{"discussion": 1, "template": "a.md"}, {"discussion": 2, "template": "b.md"}],
+                              gh=gh, open_report_text=lambda repo: old, links=wk.links)
+    assert any("issues/5" in p for p in reports[0])  # an unreadable post keeps its record too
+
+
+def test_a_refused_edit_keeps_last_reports_bad_links():
+    old = "- Discussion 1 (`a.md`): https://github.com/o/r/issues/5 (issue 5 is closed (completed))"
+
+    def refuse(node, body):
+        raise wk.subprocess.CalledProcessError(1, ["gh"], output="", stderr="Resource not accessible")
+    code, reports = _run_main([{"discussion": 1, "template": "a.md"}], update_discussion=refuse,
+                              open_report_text=lambda repo: old, links=wk.links)
+    assert code == 1 and any("issues/5" in p for p in reports[0])
+
+
+def test_a_post_that_cant_build_keeps_last_reports_bad_links():
+    old = ("- Discussion 1 (`a.md`): https://github.com/o/r/issues/5 (issue 5 is closed (completed))\n"
+           "- Discussion 2 (`b.md`): https://github.com/o/r/issues/6 (issue 6 is closed (completed))")
+
+    def build(repo, cfg, facts, t):
+        if t == "a.md":
+            raise KeyError("fact")
+        return "new " + t
+    code, reports = _run_main([{"discussion": 1, "template": "a.md"}, {"discussion": 2, "template": "b.md"}],
+                              build=build, open_report_text=lambda repo: old, links=wk.links)
+    assert code == 0
+    assert any("issues/5" in p for p in reports[0]) and not any("issues/6" in p for p in reports[0])
 
 
 if __name__ == "__main__":

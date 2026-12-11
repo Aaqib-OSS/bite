@@ -153,13 +153,14 @@ KEYWORD = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"  # GitHub's own
 
 
 def pr_refs(prs: list[dict], repo: str) -> set[int]:
-    """This repo's issues that an open pull request says it finishes ("Fixes #9", or "Closes" plus a link to this
-    repo's issue 9). A link to another repo's issue 9, or a PR that only mentions an issue, doesn't count."""
+    """This repo's issues that an open pull request says it finishes ("Fixes #9", "Fixes owner/repo#9", or "Closes"
+    plus a link to this repo's issue 9). A link to another repo's issue 9, or a PR that only mentions an issue, doesn't count."""
     out = set()
     for p in prs:
         text = f"{p.get('title') or ''} {p.get('body') or ''}"
         for ref in re.findall(KEYWORD + r"(\S+)", text, re.I):
-            m = re.fullmatch(r"#(\d+)\W*", ref) or re.fullmatch(r"(?:https://)?github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)\W*", ref)
+            m = (re.fullmatch(r"#(\d+)\W*", ref) or re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)\W*", ref)
+                 or re.fullmatch(r"(?:https://)?github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)\W*", ref))
             if m and (m.lastindex == 1 or m.group(1).lower() == repo.lower()):
                 out.add(int(m.group(m.lastindex)))
     return out
@@ -295,8 +296,9 @@ def take_out(md: str, bad: set[str]) -> str:
     return "\n".join(out)
 
 
-def check_link(url: str, repo: str) -> str | None:
-    """None if the link is fine, or a plain reason it isn't."""
+def check_link(url: str, repo: str, history=frozenset()) -> str | None:
+    """None if the link is fine, or a plain reason it isn't. `history` holds this repo's issues that stay worth
+    linking after they close (a finished hunt's log), unlike a starter offer."""
     m = re.match(r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/(\d+)", url)
     if m:
         it = gh_or_none(f"repos/{m.group(1)}/issues/{m.group(3)}")
@@ -304,7 +306,7 @@ def check_link(url: str, repo: str) -> str | None:
             return "that issue or pull request doesn't exist"
         # a closed issue here was an offer that's gone; a closed one elsewhere is history (a report that got fixed)
         if (m.group(2) == "issues" and "pull_request" not in it and it["state"] == "closed"
-                and m.group(1).lower() == repo.lower()):
+                and m.group(1).lower() == repo.lower() and int(m.group(3)) not in history):
             return f"issue {m.group(3)} is closed ({it.get('state_reason') or 'done'})"
         return None
     m = re.match(r"https://github\.com/([\w.-]+/[\w.-]+)/(?:blob|tree)/([^/#?]+)/?([^#?]*)", url)
@@ -443,6 +445,13 @@ def settle(why, url: str, was_bad: str):
     return "still broken last time, and it couldn't be checked now" if url in links(was_bad) else None
 
 
+def kept_records(discussion: int, was_bad: str, problems: list[str]) -> list[str]:
+    """Last report's bad links for a post this run didn't publish. Dropping them would let a later hiccup bring one
+    back unchecked."""
+    return [ln[2:] for ln in was_bad.splitlines()
+            if ln.startswith(f"- Discussion {discussion} (`") and links(ln) and ln[2:] not in problems]
+
+
 def open_report_text(repo: str) -> str:
     return "\n".join(i.get("body") or "" for i in pages(f"repos/{repo}/issues?state=open&labels={REPORT_LABEL}", limit=1)
                      if REPORT_MARK in (i.get("body") or ""))
@@ -462,7 +471,8 @@ def report(repo: str, problems: list[str], dry: bool, unsure: bool = False):
         return
     body = (f"{REPORT_MARK}\nWelcome Keeper hit these while keeping the pinned Discussions true. A stale link is "
             f"taken out before posting, so no stranger sees it, and the template needs a fix so the line can come "
-            f"back. An edit GitHub refused means that post still shows its old text.\n\n"
+            f"back. An edit GitHub refused, or a post it wouldn't show, means that post still shows its old text, "
+            f"stale links included, until a later run gets through.\n\n"
             + "\n".join(f"- {p}" for p in problems)
             + "\n\nThe robot is `.github/workflows/welcome-keeper.yml`; templates live in `.github/welcome/`. This issue "
               "closes itself once a run posts everything with every link checked.")
@@ -494,6 +504,7 @@ def main(argv=None) -> int:
     was_bad = open_report_text(repo)
     unsure = False
     refused = False
+    history = frozenset(int(n) for n in [*cfg.get("history_issues", []), cfg.get("a13_issue")] if n)
     for post in cfg["posts"]:
         try:
             body = build(repo, cfg, facts, post["template"])
@@ -501,11 +512,12 @@ def main(argv=None) -> int:
             print(f"Discussion {post['discussion']}: left as it is, couldn't build it ({type(e).__name__}: {e})")
             problems.append(f"Discussion {post['discussion']} (`{post['template']}`) wasn't rebuilt: "
                             f"{type(e).__name__}: {e}")
+            problems += kept_records(post["discussion"], was_bad, problems)
             continue
         bad = {}
         for url in links(body):
             try:
-                why = check_link(url, repo)
+                why = check_link(url, repo, history)
             except subprocess.CalledProcessError as e:  # rate limit, outage: can't tell
                 print(f"couldn't check {url}: {(e.stderr or '').strip()[:120]}")
                 why = UNKNOWN
@@ -517,7 +529,15 @@ def main(argv=None) -> int:
             body = take_out(body, set(bad))
             problems += [f"Discussion {post['discussion']} (`{post['template']}`): {u} ({why})" for u, why in bad.items()]
         body += "\n" + POST_MARK.format(hashlib.sha256(body.encode()).hexdigest()[:12])
-        live = gh(f"repos/{repo}/discussions/{post['discussion']}")
+        try:
+            live = gh(f"repos/{repo}/discussions/{post['discussion']}")
+        except subprocess.CalledProcessError as e:  # one unreadable post must not stop the others or the report
+            said = github_said(e)
+            print(f"Discussion {post['discussion']}: couldn't read it: {said}")
+            problems.append(f"Discussion {post['discussion']} wasn't updated, GitHub wouldn't show it: {said}")
+            problems += kept_records(post["discussion"], was_bad, problems)
+            refused = True
+            continue
         if args.dry_run:
             print(f"===== Discussion {post['discussion']} ({post['template']})\n{body}\n")
             continue
@@ -534,6 +554,7 @@ def main(argv=None) -> int:
             said = github_said(e)
             print(f"Discussion {post['discussion']}: GitHub refused the edit: {said}")
             problems.append(f"Discussion {post['discussion']} wasn't updated, GitHub refused the edit: {said}")
+            problems += kept_records(post["discussion"], was_bad, problems)
             refused = True
             continue
         print(f"Discussion {post['discussion']}: updated")
