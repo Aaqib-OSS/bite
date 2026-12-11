@@ -398,6 +398,24 @@ def test_bot_telling_ch_a_contributors_pr_was_opened_as_him_is_flagged():
     assert cd.people_flags(fixed, facts, "night-clerk-bite[bot]") == []
 
 
+def test_a_correction_that_repeats_the_old_claim_is_not_the_claim():
+    # connabyss PR 88, 12-11 05:31Z: the corrected nudge, word for word, was flagged for its own correction note
+    text = ("@connabyss [mohamednabel91](https://github.com/mohamednabel91)'s PR (an outside contributor) changes "
+            ".github/scripts/room/room.py, a file only you can OK. Review it, then merge or close it.\n\n"
+            "<sub>Corrected: this note first said the PR was opened as you. It wasn't: "
+            "[mohamednabel91](https://github.com/mohamednabel91) opened it. The night shift's ping assumed every "
+            "profile PR was yours; that's fixed in connabyss/bite (the ping now reads the real author).</sub> "
+            "<!-- night-shift:nudge -->")
+    assert cd.people_flags(text, cd.Facts("mohamednabel91", MOHAMED), "night-clerk-bite[bot]") == []
+    # but a plain negation elsewhere in the sentence doesn't hide a real claim
+    for claim in ("@connabyss this one needs you: opened as you, so GitHub did not notify you.",
+                  "@connabyss this one needs you: opened as you, so GitHub never told you."):
+        assert cd.people_flags(claim, cd.Facts("mohamednabel91", MOHAMED), "night-clerk-bite[bot]")
+    # and a quoted old claim isn't one either
+    quoted = "@connabyss the old ping said:\n> this one needs you: opened as you"
+    assert cd.people_flags(quoted, cd.Facts("mohamednabel91", MOHAMED), "night-clerk-bite[bot]") == []
+
+
 def test_naming_the_wrong_person_as_the_author_is_flagged():
     facts = cd.Facts("mohamednabel91", MOHAMED)
     assert cd.people_flags("Heads up: CH's PR changes the room.", facts, "connabyss") == \

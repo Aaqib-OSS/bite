@@ -521,8 +521,13 @@ def people_flags(text, facts, writer=""):
     # 2. a bot telling CH whose PR this is, wrong: "opened as you" on someone else's PR
     author = facts.author.lower()
     if author and writer.endswith("[bot]") and "@connabyss" in (text or "").lower() and author != "connabyss":
+        # a correction that repeats the old claim to take it back ("this note first said it was opened as you. It
+        # wasn't") isn't the claim: sentences that correct or deny are skipped (quotes are already blanked)
+        claims = " ".join(x for x in re.split(r"(?<=[.!?])\s+|\n", prose)
+                          if not re.search(r"(?i)\b(?:corrected|correction|first said|used to say|wrongly|"
+                                           r"said (?:it|this|the PR) was|was ?n[o']t)\b", x))
         m = re.search(r"(?i)\b(opened as you|you opened (?:it|this)|your (?:own )?(?:PR|pull request|issue))\b",
-                      prose)
+                      claims)
         if m:
             flags.append(f"says \"{m.group(1)}\" to CH, but {facts.author} opened this one")
     # 3. "X's PR" / "opened by X" naming the wrong person (read with links as plain words, the way a reader

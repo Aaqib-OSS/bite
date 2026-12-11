@@ -238,7 +238,7 @@ def test_the_thank_you_quotes_their_own_first_sentence_and_knows_a_regular(tmp_p
     body = ("<!-- template -->\n## What this changes\n\nFixes #52.\n\nWhen a run never got a runner, the room "
             "keeps the robot running. If a job failed, it's still broken.\n\n- [x] tests pass\n")
     out = thank(tmp_path, "fix(room): a run GitHub never gave a machine is not a broken robot", 0, "", body, talk=2)
-    assert out.startswith("Merged. Your first, which feels late given how much you've already done around here. "
+    assert out.startswith("Merged, your first code merge here after a bunch of great issues and comments. "
                           "Thanks @amy.\n\n> When a run never got a runner, the room keeps the robot running.\n")
     assert "broken robot" not in out and "made it in" not in out and "If a job failed" not in out
     assert "Merged, your first one. Clean work." in thank(tmp_path, "fix: x", 0, "", body, talk=0)

@@ -183,7 +183,7 @@ jobs:
             case $((total % 100)) in 11|12|13) suf=th ;; *) case $((total % 10)) in 1) suf=st ;; 2) suf=nd ;; 3) suf=rd ;; *) suf=th ;; esac ;; esac
             if [ "$n" -eq 5 ]; then headline="Merged. Five here, so you're not really visiting anymore."
             elif [ "$n" -eq 10 ]; then headline="Merged. Ten here. I've run out of clever ways to say it, so here's the plain one."
-            elif [ "$total" -eq 1 ] && [ "$around" -ge 3 ]; then headline="Merged. Your first, which feels late given how much you've already done around here."
+            elif [ "$total" -eq 1 ] && [ "$around" -ge 3 ]; then headline="Merged, your first code merge here after a bunch of great issues and comments."
             elif [ "$total" -eq 1 ]; then headline="Merged, your first one. Clean work."
             else headline="Merged, your $total$suf across these repos."
             fi
