@@ -204,6 +204,19 @@ jobs:
             # titles; a failed lookup just falls back to the list
             open=$(gh api "repos/$REPO/issues?state=open&labels=good%20first%20issue&per_page=100" \
               --jq '.[] | select(.pull_request == null and (.assignees | length) == 0 and .comments == 0) | [.number, .title, .html_url] | @tsv' 2>/dev/null) || open=""
+            # ... and no open pull request names it: someone can take an issue by opening a PR with "Fixes #N" and never
+            # comment on the issue (12-11, bite 417's thank-you offered issue 415 while PR 416 was fixing it). If the
+            # pull requests can't be read, offer none rather than one that may be taken.
+            if [ -n "$open" ]; then
+              if taken=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | "\(.title) \(.body)"' 2>/dev/null); then
+                taken=" $(printf '%s' "$taken" | grep -oE '#[0-9]+' | tr -d '#' | tr '\n' ' ')"
+                open=$(printf '%s\n' "$open" | while IFS=$'\t' read -r num rest; do
+                  if [ -n "$num" ] && [[ $taken != *" $num "* ]]; then printf '%s\t%s\n' "$num" "$rest"; fi
+                done)
+              else
+                open=""
+              fi
+            fi
             past=$(gh api -X GET search/issues -f q="repo:$REPO author:$author is:pull-request is:merged" --jq '.items[].title' 2>/dev/null) || past=""
             pick=""
             if [ -n "$open" ]; then
