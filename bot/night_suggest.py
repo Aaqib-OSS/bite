@@ -121,7 +121,11 @@ def checks(gh, repo, sha):
         page += 1
     if not runs or len(runs) < total or any(r.get("status") != "completed" for r in runs):
         return "waiting"
-    return "green" if all(r.get("conclusion") in GREEN for r in runs) else "red"
+    if not all(r.get("conclusion") in GREEN for r in runs):
+        return "red"
+    # commit statuses too, the same verdict as the night shift's sort: green runs with a red status is red
+    import night_sort  # here, not at the top: night_sort imports this module
+    return night_sort.check_state(runs, total, night_sort.commit_statuses(gh, repo, sha))[0]
 
 
 def put_file(gh, repo, path, branch, content_b64, blob_sha, message, expect):

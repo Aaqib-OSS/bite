@@ -164,6 +164,14 @@ def ready(gh, item):
         if not any((r.get("user") or {}).get("login") == "coderabbitai[bot]" and r.get("commit_id") == sha
                    for r in reviews):
             return False, "no CodeRabbit review on that commit yet"
+    # CodeRabbit's findings now sit in its review body with no thread, so "clean" can't see them: the same gate as
+    # the sort, so a handoff never merges past notes nobody answered
+    author = ((p.get("user") or {}).get("login") or "").lower()
+    answerers = {author, "connabyss"} | {b.lower() for b in night_suggest.OUR_BOTS}
+    notes = night_sort.coderabbit_notes(gh.pages(f"/repos/{repo}/pulls/{pr}/reviews"),
+                                        gh.pages(f"/repos/{repo}/issues/{pr}/comments"), answerers)
+    if notes:
+        return False, f"CodeRabbit left {len(notes)} note(s) nobody has answered yet"
     return True, ""
 
 
@@ -235,8 +243,16 @@ def sorted_pass(cfg, st, now, log, token_for, issues, ask, clock=time.time):
             if st.get("fix_watch") else []
     except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
         log(f"~ night shift: fix watch skipped this pass: {e}")
-    lines += night_sort.run(cfg, st, now, log, token_for, fixer, stopped, NEVER, owner, testable)
+    def notes_fix(repo):  # review text steering code that runs here: its own switch, off by default
+        got = (cfg.get("night_fix") or {}).get(repo) or {}
+        return bool(got.get("test") and got.get("notes_fix"))
+
+    lines += night_sort.run(cfg, st, now, log, token_for, fixer, stopped, NEVER, owner, testable, notes_fix, clock)
     night_sort.issues(cfg, st, now, log, issues, stopped)  # bot-raised issues, for the ping
+    try:  # what's Claude's turn, kept in one edited comment on the handoff issue for the next session
+        night_sort.claude_queue(cfg, st, now, log, issues, stopped)
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        log(f"~ night shift: the list for Claude skipped this pass: {e}")
     try:  # the fast lane: a PR only CH can move, waiting over an hour, gets one @mention now
         night_sort.nudge(cfg, st, now, log, issues, owner, stopped)
     except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
@@ -295,6 +311,10 @@ def run(cfg, state, now, log, token_for, clock=time.time, issue_token_for=None, 
         try:
             gh = MergeOnly(token_for(item["repo"]), allowed)
             ok, why = ready(gh, item)
+            if ok and night_sort.busy(st, item["repo"].lower(), item["pr"]):
+                # the night shift's own fix there is still watched (it may owe an undo): merging now would close
+                # the PR and drop that undo
+                ok, why = False, "the night shift's last fix there is still waiting on CI"
             if not ok:
                 if st["said"].get(key) != why:  # say each reason once, not every five minutes
                     log(f"night shift: {item['repo']}#{item['pr']} waits: {why}")

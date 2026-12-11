@@ -86,6 +86,10 @@ def test_merges_a_handed_off_pull_request_when_every_box_is_checked(tmp_path, mo
     ({"runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]}, "not green yet: tests"),
     ({"runs": []}, "no checks ran"),
     ({"reviews": [{"user": {"login": "coderabbitai[bot]"}, "commit_id": "c" * 40}]}, "no CodeRabbit review"),
+    # CodeRabbit's newer layout: a finding in the review body, no thread, so GitHub still says "clean"
+    ({"reviews": [{"user": {"login": "coderabbitai[bot]"}, "commit_id": SHA, "submitted_at": "2026-12-09T11:00:00Z",
+                   "body": "<li><div><strong>Fix it.</strong></div><!-- cr-comment:v1:abc123 --></li>"}]},
+     "1 note(s) nobody has answered"),
 ])
 def test_any_unchecked_box_means_no_merge_and_says_why_once(tmp_path, monkeypatch, over, why):
     handoff(tmp_path)
@@ -396,3 +400,12 @@ def test_when_the_handoff_runs_out_waiting_suggestions_go_to_claude_in_the_log(t
     gh = GH()
     ns.run(_pending_cfg(), state, NOW, lambda m: None, lambda r: gh, clock=lambda: NOW)
     assert "shift ended" in sent[0][0] and state["night_shift"]["suggest_watch"] == [] and gh.calls == []
+
+
+
+def test_a_handoff_never_merges_a_pr_whose_night_shift_fix_is_still_watched(tmp_path, monkeypatch):
+    handoff(tmp_path)
+    gh = GH()
+    state = {"night_shift": {"fix_watch": [{"repo": "connabyss/bite", "pr": 375}]}}
+    logs, _ = go(gh, tmp_path, monkeypatch, state=state)
+    assert merges(gh) == [] and any("still waiting on CI" in x for x in logs)

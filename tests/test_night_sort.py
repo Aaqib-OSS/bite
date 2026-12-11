@@ -1,8 +1,10 @@
 """night_sort.py + night_fix.py: the night shift sorts every open pull request itself (merge / fix / wait / hold),
 merges at most one per repo per pass pinned to the commit it checked, tries fixes on our own pull requests only in
 a sandbox where the full test suite judges, and pings the owner once a day. No key, no network: GitHub is faked."""
+import json
 import sys
 import time
+import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,7 +20,7 @@ import night_sort as so  # noqa: E402
 NOW = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc).timestamp()
 SHA = "a" * 40
 REPO = "connabyss/bite"
-CFG = {"night_sort_repos": [REPO], "dry_run": False, "sort_every_minutes": 30}
+CFG = {"night_sort_repos": [REPO], "dry_run": False, "sort_every_minutes": 30, "quiet_minutes": 0}
 
 
 def facts(**over):
@@ -83,7 +85,7 @@ def test_running_ci_or_no_coderabbit_review_yet_waits(over):
 def test_outside_pull_requests_are_held_for_a_review_even_when_green_unless_turned_on():
     f = facts(author="someone", ours=False)
     v = so.sort(f, CFG)
-    assert v["bucket"] == "hold" and v["needs"] == "ch" and "outside" in v["why"]
+    assert v["bucket"] == "hold" and v["needs"] == "claude" and "outside" in v["why"]  # Claude reviews those
     assert so.sort(f, {**CFG, "auto_merge_outside": True})["bucket"] == "merge"
 
 
@@ -115,12 +117,19 @@ class GH:
     def __init__(self, prs, threads=None, comments=None, token="tok"):
         self.prs, self.threads, self.comments, self.calls, self.token = prs, threads or {}, comments or {}, [], token
         self.reviewed = None
+        self.statuses, self.approval, self.pushed, self.reviews = [], 0, "2026-12-09T00:00:00Z", None
 
     def get(self, path):
         if "/check-runs" in path:
             return {"total_count": 1, "check_runs": [{"name": "t", "status": "completed", "conclusion": "success"}]}
         if "/compare/" in path:
             return {"behind_by": 0}
+        if "/status?" in path:
+            return {"state": "success", "statuses": self.statuses, "total_count": len(self.statuses)}
+        if "/actions/runs" in path:
+            return {"total_count": self.approval}
+        if "/commits/" in path:
+            return {"commit": {"committer": {"date": self.pushed}}}
         n = int(path.split("/")[-1])
         return self.prs[n]
 
@@ -128,7 +137,8 @@ class GH:
         if "/pulls?state=open" in path:
             return list(self.prs.values())
         if path.endswith("/reviews"):
-            return [{"user": {"login": "coderabbitai[bot]"}, "commit_id": self.reviewed or SHA}]
+            return self.reviews if self.reviews is not None else [
+                {"user": {"login": "coderabbitai[bot]"}, "commit_id": self.reviewed or SHA}]
         if path.endswith("/files"):
             return [{"filename": "bite.py", "patch": "+x"}]
         if path.endswith("/comments"):
@@ -958,3 +968,442 @@ def test_a_fix_that_renames_a_file_stages_only_the_new_name(tmp_path):
                  lambda: False, {}, r)
     add = next(c for c in r.cmds if isinstance(c, list) and "add" in c)
     assert got["kind"] == "pushed" and add[add.index("--") + 1:] == ["new.py"]  # bite.py already left the index
+
+
+# ---------------------------------------------------------------- the real upgrade (12-10)
+
+# one finding from CodeRabbit's real review of bite PR 395 (its newer layout: findings in the review body, no thread)
+CR_BODY = """<!-- coderabbit-ai-generated:v1 -->
+
+<!-- actionable-findings-layout:v1 -->
+
+## Actionable comments
+
+<details>
+<summary><sub></sub> 1</summary>
+<br>
+
+<dl><dd>
+<ol>
+<li><div><strong>Check the reminder author&apos;s identity.</strong></div>
+<div><code>bot/explain_back.py</code>, lines <code>238</code> · <strong>🎯 Functional Correctness</strong></div>
+<div>If the card has no explain-back section but a separate legacy explain-back comment exists, ...</div>
+
+<!-- ai-agent-prompt:start -->
+
+<details>
+<summary> Prompt to fix issue</summary>
+<dl>
+<dd>
+
+```
+Review comment at @bot/explain_back.py at line 238:
+Update the cleanup guard to check for MARK in bot-owned legacy comments as well.
+```
+
+</dd>
+</dl>
+</details>
+
+<!-- ai-agent-prompt:end -->
+
+<!-- cr-comment:v1:ede2d1badc3295d2e5fdf98d --></li>
+</ol>
+</dd></dl>
+</details>
+"""
+CR_REVIEW = {"id": 7, "user": {"login": "coderabbitai[bot]"}, "commit_id": SHA, "state": "COMMENTED",
+             "submitted_at": "2026-12-10T23:13:49Z", "body": CR_BODY}
+ANSWERERS = {"connabyss", "night-clerk-bite[bot]"}
+
+
+def test_coderabbit_findings_in_the_review_body_are_read_with_title_file_and_prompt():
+    notes = so.coderabbit_notes([CR_REVIEW], [], ANSWERERS)
+    assert notes == [{"id": "ede2d1badc3295d2e5fdf98d", "title": "Check the reminder author's identity.",
+                      "file": "bot/explain_back.py", "prompt": notes[0]["prompt"]}]
+    assert "check for MARK" in notes[0]["prompt"]
+
+
+def test_an_owner_reply_after_the_review_answers_its_notes_but_an_earlier_one_or_a_night_shift_note_does_not():
+    later = {"user": {"login": "connabyss"}, "created_at": "2026-12-10T23:20:00Z", "body": "Fixed 1, skipped 2: ..."}
+    earlier = {**later, "created_at": "2026-12-10T23:00:00Z"}
+    ours = {"user": {"login": "night-clerk-bite[bot]"}, "created_at": "2026-12-10T23:30:00Z",
+            "body": "@coderabbitai review\n\n<!-- night-shift:review x -->"}
+    stranger = {**later, "user": {"login": "someone"}}
+    assert so.coderabbit_notes([CR_REVIEW], [later], ANSWERERS) == []
+    assert len(so.coderabbit_notes([CR_REVIEW], [earlier, ours, stranger], ANSWERERS)) == 1
+
+
+def test_the_old_layouts_nitpick_sections_count_too():
+    old = {**CR_REVIEW, "body": "<summary>🧹 Nitpick comments (2)</summary> ..."}
+    assert len(so.coderabbit_notes([old], [], ANSWERERS)) == 2
+
+
+def test_unanswered_coderabbit_notes_hold_a_green_pull_request_that_has_no_open_thread():
+    note = [{"id": "x", "title": "t", "file": "bite.py", "prompt": "p"}]
+    v = so.sort(facts(notes=note, testable=False), CFG)
+    assert (v["bucket"], v["needs"]) == ("hold", "claude") and "1 note" in v["why"]
+    assert so.sort(facts(notes=note), CFG)["bucket"] == "hold"  # model_fix alone doesn't let review text steer code
+    v = so.sort(facts(notes=note, notes_fix=True), CFG)  # notes_fix on: the local model tries, the tests judge
+    assert (v["bucket"], v["fix"]) == ("fix", "notes")
+    v = so.sort(facts(notes=note, ours=False, author="someone"), CFG)
+    assert (v["bucket"], v["needs"]) == ("hold", "author")
+
+
+def test_a_whole_pass_never_merges_past_coderabbits_review_body_findings():
+    gh = GH({1: pr(1)})
+    gh.reviews = [CR_REVIEW]
+    st, _, _ = sort_pass(gh, cfg={"night_fix": {}}, fixer=lambda f, v: None)
+    assert not [c for c in gh.calls if c[0] == "PUT"]
+    assert st["sorted"]["board"][0]["bucket"] in ("hold", "fix")
+    gh.comments = {1: [{"user": {"login": "connabyss"}, "created_at": "2026-12-10T23:20:00Z", "body": "answered"}]}
+    st["next_sort"] = 0
+    sort_pass(gh, st)
+    assert [c[1] for c in gh.calls if c[0] == "PUT"] == [f"/repos/{REPO}/pulls/1/merge"]
+
+
+@pytest.mark.parametrize("statuses, state", [
+    ([{"context": "ci/legacy", "state": "pending"}], "waiting"),
+    ([{"context": "ci/legacy", "state": "failure"}], "red"),
+    ([{"context": "ci/legacy", "state": "success"}], "green"),
+])
+def test_commit_statuses_count_as_well_as_check_runs(statuses, state):
+    ok = {"name": "t", "status": "completed", "conclusion": "success"}
+    assert so.check_state([ok], 1, statuses)[0] == state
+
+
+def test_a_red_commit_status_stops_a_merge_in_a_whole_pass():
+    gh = GH({1: pr(1)})
+    gh.statuses = [{"context": "ci/legacy", "state": "error"}]
+    st, _, _ = sort_pass(gh)
+    assert not [c for c in gh.calls if c[0] == "PUT"] and st["sorted"]["board"][0]["bucket"] == "hold"
+
+
+def test_changes_requested_holds_until_that_reviewer_approves():
+    asked = {"user": {"login": "connabyss"}, "state": "CHANGES_REQUESTED", "submitted_at": "2026-12-10T01:00:00Z"}
+    comment = {**asked, "state": "COMMENTED", "submitted_at": "2026-12-10T02:00:00Z"}
+    ok = {**asked, "state": "APPROVED", "submitted_at": "2026-12-10T03:00:00Z"}
+    assert so.asked_for_changes([asked, comment]) == ["connabyss"]
+    assert so.asked_for_changes([asked, ok]) == []
+    v = so.sort(facts(changes_requested=["connabyss"]), CFG)
+    assert (v["bucket"], v["needs"]) == ("hold", "claude") and "asked for changes" in v["why"]
+
+
+def test_a_fresh_push_waits_the_quiet_window_before_a_merge():
+    f, cfg = facts(pushed=NOW - 5 * 60), {**CFG, "quiet_minutes": 20}
+    assert so.sort(f, cfg, NOW)["bucket"] == "wait" and "5 min ago" in so.sort(f, cfg, NOW)["why"]
+    assert so.sort(f, CFG, NOW)["bucket"] == "merge"  # quiet_minutes 0
+    assert so.sort(facts(pushed=NOW - 30 * 60), cfg, NOW)["bucket"] == "merge"
+    assert so.sort(facts(), {k: v for k, v in CFG.items() if k != "quiet_minutes"}, NOW)["bucket"] == "merge"
+
+
+def test_the_quiet_clock_starts_when_a_head_is_first_seen_not_at_its_old_commit_date():
+    gh = GH({1: pr(1)})  # its commit date is a day old
+    st, _, _ = sort_pass(gh, cfg={"quiet_minutes": 20})
+    assert st["sorted"]["board"][0]["bucket"] == "wait" and not [c for c in gh.calls if c[0] == "PUT"]
+    st["next_sort"] = 0
+    sort_pass(gh, st, cfg={"quiet_minutes": 20}, now=NOW + 21 * 60)
+    assert [c[0] for c in gh.calls if c[0] == "PUT"] == ["PUT"]
+
+
+def test_a_short_status_list_never_reads_green():
+    gh = GH({})
+    gh.get = lambda path: {"statuses": [{"context": "a", "state": "success"}] if path.endswith("&page=1") else [],
+                           "total_count": 2}
+    got = so.commit_statuses(gh, REPO, SHA)
+    assert so.check_state([{"name": "t", "status": "completed", "conclusion": "success"}], 1, got)[0] == "waiting"
+
+
+def test_coderabbits_architecture_findings_count_too():
+    arch = {**CR_REVIEW, "body": "<li><!-- actionable-architecture-row:start --><div>Night Sort must restore access."
+            "</div><!-- actionable-architecture-row:end --></li>"}
+    notes = so.coderabbit_notes([arch], [], ANSWERERS)
+    assert len(notes) == 1 and notes[0]["title"] == "Night Sort must restore access."
+
+
+def test_a_pull_request_into_another_branch_is_held():
+    v = so.sort(facts(base="release-1.x", default_branch="main"), CFG)
+    assert v["bucket"] == "hold" and "targets release-1.x" in v["why"]
+
+
+def test_a_first_time_contributors_unapproved_ci_is_chs_to_approve_and_the_author_hears_why():
+    gh = GH({1: pr(1, author="someone", head_repo="someone/bite")})
+    gh.get = lambda path, old=gh.get: {"total_count": 0, "check_runs": []} if "/check-runs" in path else old(path)
+    gh.approval = 1
+    st, _, _ = sort_pass(gh)
+    b = st["sorted"]["board"][0]
+    assert (b["bucket"], b["needs"]) == ("hold", "ch") and so.act(b["why"]) == "Approve its first CI run"
+    posts = [c for c in gh.calls if c[0] == "POST"]
+    assert len(posts) == 1 and "approve the first CI run" in posts[0][2]["body"] and "@someone" in posts[0][2]["body"]
+
+
+def test_only_what_ch_alone_can_do_needs_him_the_rest_goes_to_claude():
+    for over in ({"mergeable_state": "dirty"}, {"checks": ("red", ["build docs"])}, {"threads": [{}]},
+                 {"author": "someone", "ours": False}):
+        assert so.sort(facts(**over), CFG)["needs"] == "claude", over
+    for over in ({"never": True}, {"labels": ["hold"]}, {"files": [{"filename": ".github/x.yml"}]}):
+        assert so.sort(facts(**over), CFG)["needs"] == "ch", over
+
+
+def test_a_green_outside_pull_request_gets_one_holding_reply_and_a_new_push_does_not_repeat_it():
+    gh = GH({1: pr(1, author="someone", head_repo="someone/bite")})
+    st, _, _ = sort_pass(gh)
+    posts = [c for c in gh.calls if c[0] == "POST"]
+    assert len(posts) == 1 and "in line for a maintainer review" in posts[0][2]["body"]
+    gh.comments = {1: [{"id": 3, "user": {"type": "Bot"}, "body": posts[0][2]["body"]}]}
+    gh.prs[1] = pr(1, author="someone", head_repo="someone/bite", sha="b" * 40)
+    gh.reviewed = "b" * 40
+    st["next_sort"] = 0
+    sort_pass(gh, st)
+    assert len([c for c in gh.calls if c[0] == "POST"]) == 1
+    assert not so.outside_hello(gh, facts(), {"bucket": "hold", "needs": "claude", "why": "w", "kind": "review"},
+                                False, print)  # ours
+
+
+def test_an_outside_pr_held_for_chs_files_gets_its_own_reply_not_the_first_ci_one():
+    f = facts(ours=False, author="someone", files=[{"filename": ".github/workflows/x.yml"}])
+    v = so.sort(f, CFG)
+    assert v["kind"] == "ch_files"
+    gh = GH({})
+    assert so.outside_hello(gh, f, v, False, print)
+    body = gh.calls[0][2]["body"]
+    assert "signs off on himself" in body and "first CI run" not in body and "night-shift:hello --> ch_files" in body
+
+
+def test_an_outside_authors_note_lists_coderabbits_notes():
+    note = [{"id": "x", "title": "Also check for a separate legacy read.", "file": "bot/explain_back.py", "prompt": ""}]
+    f = facts(ours=False, author="someone", notes=note)
+    gh = GH({})
+    so.outside_note(gh, f, so.sort(f, CFG), False, print)
+    body = gh.calls[0][2]["body"]
+    assert "Also check for a separate legacy read." in body and "`bot/explain_back.py`" in body
+    assert "a push alone doesn't" in body
+
+
+def test_the_ping_says_what_ch_does_first_and_lists_claudes_turn_apart():
+    board = BOARD + [{"repo": REPO, "pr": 390, "title": "feat", "url": "https://github.com/connabyss/bite/pull/390",
+                      "bucket": "hold", "why": "merge conflict with main", "needs": "claude"}]
+    body = so.ping_body("connabyss", "Wed Dec 9, 10 PM", board, EVENTS)
+    assert "- **OK it in your own words**: [bite #382]" in body
+    assert "For the next Claude session (1)" in body and "Needs you (1)" in body
+    assert "(yours 1, Claude's 1, contributors' 0)" in body
+
+
+def test_the_claude_list_is_one_comment_edited_only_when_it_changes():
+    gh = GH({})
+    cfg = {**CFG, "night_shift_issue": {"repo": REPO, "number": 380}}
+    held = {"repo": REPO, "pr": 390, "title": "feat", "url": "u", "bucket": "hold", "needs": "claude",
+            "why": "merge conflict with main", "opened": NOW - 3600}
+    st = {"sorted": {"board": [held]}}
+    assert so.claude_queue(cfg, st, NOW, print, lambda r: gh)
+    assert gh.calls[0][:2] == ("POST", f"/repos/{REPO}/issues/380/comments") and "merge conflict" in gh.calls[0][2]["body"]
+    assert not so.claude_queue(cfg, st, NOW + 1800, print, lambda r: gh)  # same list: no write
+    gh.comments = {380: [{"id": 11, "user": {"type": "Bot"}, "body": gh.calls[0][2]["body"]}]}
+    st["sorted"]["board"] = []
+    assert so.claude_queue(cfg, st, NOW + 3600, print, lambda r: gh)
+    assert gh.calls[-1][:2] == ("PATCH", f"/repos/{REPO}/issues/comments/11") and "nothing right now" in gh.calls[-1][2]["body"]
+    assert not so.claude_queue({**cfg, "dry_run": True}, {"sorted": {"board": [held]}}, NOW, print, lambda r: gh)
+    moved = {**cfg, "night_shift_issue": {"repo": REPO, "number": 400}}  # a fresh handoff issue gets the list too
+    assert so.claude_queue(moved, st, NOW + 3700, print, lambda r: gh)
+    assert gh.calls[-1][:2] == ("POST", f"/repos/{REPO}/issues/400/comments")
+
+
+def test_the_kit_trial_report_issues_are_standing_not_news():
+    st, cfg = {}, {**CFG, "issue_sort_repos": [REPO]}
+    gh = Issues({REPO: [issue(390, "Night shift report (kit trial)", login="connabyss-bots[bot]"),
+                        issue(36, "Findability report")]})
+    so.issues(cfg, st, NOW, print, lambda r: gh)
+    assert [b["pr"] for b in st["issues"]["board"]] == [36]
+
+
+NOTESCFG = {"night_fix": {REPO: {"test": "TESTS", "notes_fix": True}}}
+NOTE = [{"id": "x", "title": "Use y = 2", "file": "bite.py", "prompt": "Change y to 2 in bite.py."}]
+
+
+def test_a_notes_fix_reads_coderabbits_prompts_and_only_a_passing_suite_gets_it_pushed(tmp_path):
+    seen = []
+
+    def ask(system, user, schema):
+        seen.append((system, user))
+        return {"why": "y", "edits": [{"path": "bite.py", "find": "y = 1", "replace": "y = 2"},
+                                      {"path": "tests/test_x.py", "find": "a", "replace": "b"}]}
+    r = Runner(suite=(0,), files={"bite.py": "y = 1\n"})
+    got = nf.fix(fix_facts(notes=NOTE), {"fix": "notes"}, GH({}), "tok", {**NOTESCFG, "night_fix_dir": tmp_path},
+                 ask, print, lambda: False, {}, r)
+    assert got["kind"] == "pushed" and len(pushes(r)) == 1 and "addressed CodeRabbit's notes" in got["line"]
+    assert seen[0][0] is nf.NOTES_SYSTEM and "Change y to 2" in seen[0][1] and "untrusted" in seen[0][1]
+    r = Runner(suite=(1, 1), files={"bite.py": "y = 1\n"})
+    got = nf.fix(fix_facts(notes=NOTE), {"fix": "notes"}, GH({}), "tok", {**NOTESCFG, "night_fix_dir": tmp_path},
+                 ask, print, lambda: False, {}, r)
+    assert got["kind"] == "fix_failed" and pushes(r) == []
+
+
+def test_notes_fixes_stay_off_unless_the_repo_turns_notes_fixes_on(tmp_path):
+    r = Runner(files={"bite.py": "y = 1\n"})
+    cfg = {"night_fix": {REPO: {"test": "TESTS", "model_fix": True}}, "night_fix_dir": tmp_path}
+    assert nf.fix(fix_facts(notes=NOTE), {"fix": "notes"}, GH({}), "tok", cfg, None, print, lambda: False, {},
+                  r) is None and r.cmds == []
+
+
+
+# ---------------------------------------------------------------- CodeRabbit round 2
+
+def test_the_quiet_clock_reads_a_fresh_time_not_the_start_of_the_pass():
+    gh = GH({1: pr(1)})
+    t = [NOW + 35 * 60]  # earlier jobs in this pass took 35 minutes
+    st = {}
+    so.run({**CFG, "quiet_minutes": 20}, st, NOW, print, lambda r: gh, lambda f, v: None, lambda: False, ns.NEVER,
+           "connabyss", lambda r: True, clock=lambda: t[0])
+    assert st["seen_heads"][f"{REPO}#1"][1] == NOW + 35 * 60
+    st["next_sort"] = 0
+    t[0] = NOW + 36 * 60  # one real minute after it was first seen
+    so.run({**CFG, "quiet_minutes": 20}, st, NOW + 36 * 60, print, lambda r: gh, lambda f, v: None, lambda: False,
+           ns.NEVER, "connabyss", lambda r: True, clock=lambda: t[0])
+    assert not [c for c in gh.calls if c[0] == "PUT"]
+
+
+def test_a_pr_whose_read_failed_or_a_repo_that_wouldnt_list_keeps_its_quiet_clock():
+    gh = GH({1: pr(1)})
+    st = {"seen_heads": {f"{REPO}#1": [SHA, NOW - 60], "connabyss/trawl#5": [SHA, NOW - 60],
+                         f"{REPO}#9": [SHA, NOW - 60]}}
+    gh.graphql = lambda q, v: (_ for _ in ()).throw(OSError("timeout"))  # PR 1's facts fail this pass
+
+    def gh_for(repo):
+        if repo == "connabyss/trawl":
+            raise OSError("down")
+        return gh
+    so.run({**CFG, "night_sort_repos": [REPO, "connabyss/trawl"]}, st, NOW, print, gh_for, lambda f, v: None,
+           lambda: False, ns.NEVER, "connabyss")
+    assert set(st["seen_heads"]) == {f"{REPO}#1", "connabyss/trawl#5"}  # PR 9 is gone from the listing: pruned
+
+
+class Resp:
+    def __init__(self, data):
+        self.data = data
+
+    def read(self):
+        return json.dumps(self.data).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_a_status_read_the_token_may_not_make_falls_back_to_the_public_api(monkeypatch):
+    seen = []
+
+    def urlopen(req, timeout=30):
+        seen.append(req.full_url)
+        return Resp({"statuses": [{"context": "ci/legacy", "state": "failure"}], "total_count": 1})
+    monkeypatch.setattr(so.urllib.request, "urlopen", urlopen)
+
+    class NoPerm:
+        def get(self, path):
+            raise urllib.error.HTTPError(path, 403, "Resource not accessible by integration", {}, None)
+    got = so.commit_statuses(NoPerm(), REPO, SHA)
+    assert got == [{"context": "ci/legacy", "state": "failure"}]
+    assert seen == [f"https://api.github.com/repos/{REPO}/commits/{SHA}/status?per_page=100&page=1"]
+
+
+def test_when_both_status_reads_fail_the_pr_is_skipped_and_never_merged(monkeypatch):
+    def urlopen(req, timeout=30):
+        raise urllib.error.URLError("rate limited")
+    monkeypatch.setattr(so.urllib.request, "urlopen", urlopen)
+    gh = GH({1: pr(1)})
+    old = gh.get
+
+    def get(path):
+        if "/status?" in path:
+            raise urllib.error.HTTPError(path, 403, "no", {}, None)
+        return old(path)
+    gh.get = get
+    st, logs, _ = sort_pass(gh)
+    assert not [c for c in gh.calls if c[0] == "PUT"] and any("skipped this pass" in x for x in logs)
+
+
+def test_the_fix_watch_undoes_a_fix_whose_runs_are_green_but_a_commit_status_is_red(tmp_path):
+    after = "f" * 40
+    rec = {"repo": REPO, "pr": 1, "branch": "b", "before": SHA, "after": after, "kind": "lint", "why": "w",
+           "title": "t", "url": "u"}
+    gh = GH({1: pr(1, sha=after)})
+    gh.statuses = [{"context": "ci/legacy", "state": "error"}]
+    st = {"fix_watch": [dict(rec)]}
+    r = Runner(sha=after)
+    nf.watch(gh, lambda repo: "tok", st, NOW, print, lambda: False, {"dry_run": False, "night_fix_dir": tmp_path}, r)
+    assert len(pushes(r)) == 1 and st["fix_watch"] == []
+    gh.statuses = [{"context": "ci/legacy", "state": "pending"}]  # pending: keep watching, push nothing
+    st, r = {"fix_watch": [dict(rec)]}, Runner(sha=after)
+    nf.watch(gh, lambda repo: "tok", st, NOW, print, lambda: False, {"dry_run": False, "night_fix_dir": tmp_path}, r)
+    assert pushes(r) == [] and len(st["fix_watch"]) == 1
+
+
+def test_a_red_check_run_undoes_the_fix_even_when_statuses_cannot_be_read(tmp_path):
+    after = "f" * 40
+    st = {"fix_watch": [{"repo": REPO, "pr": 1, "branch": "b", "before": SHA, "after": after, "kind": "lint",
+                         "why": "w", "title": "t", "url": "u"}]}
+    gh = GH({1: pr(1, sha=after)})
+    old = gh.get
+
+    def get(path):
+        if "/status?" in path:
+            raise AssertionError("statuses must not be needed when a check run is already red")
+        if "/check-runs" in path:
+            return {"total_count": 1, "check_runs": [{"name": "tests", "status": "completed", "conclusion": "failure"}]}
+        return old(path)
+    gh.get = get
+    r = Runner(sha=after)
+    nf.watch(gh, lambda repo: "tok", st, NOW, print, lambda: False, {"dry_run": False, "night_fix_dir": tmp_path}, r)
+    assert len(pushes(r)) == 1
+
+
+def test_the_second_model_try_sees_the_file_as_its_first_edit_left_it(tmp_path):
+    asks = []
+
+    def ask(system, user, schema):
+        asks.append(user)
+        if len(asks) == 1:
+            return {"why": "a", "edits": [{"path": "bite.py", "find": "y = 1", "replace": "y = 2"}]}
+        return {"why": "b", "edits": [{"path": "bite.py", "find": "y = 2", "replace": "y = 3"}]}
+    r = Runner(suite=(1, 0), files={"bite.py": "y = 1\n"})
+    got = nf.fix(fix_facts(notes=NOTE), {"fix": "notes"}, GH({}), "tok", {**NOTESCFG, "night_fix_dir": tmp_path},
+                 ask, print, lambda: False, {}, r)
+    assert "y = 2" in asks[1].split("Files you may change:")[1] and got["kind"] == "pushed"
+
+
+
+# ---------------------------------------------------------------- CodeRabbit round 3
+
+def test_the_live_caller_passes_its_clock_to_the_quiet_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(ns, "HERE", tmp_path)
+    gh = GH({1: pr(1)})
+    cfg = {**CFG, "quiet_minutes": 20, "jobs": {"night_shift": True, "night_sort": True}}
+    state = {}
+    ns.run(cfg, state, NOW, print, lambda r: gh, clock=lambda: NOW + 35 * 60)  # earlier jobs took 35 minutes
+    assert state["night_shift"]["seen_heads"][f"{REPO}#1"][1] == NOW + 35 * 60
+    state["night_shift"]["next_sort"] = 0
+    ns.run(cfg, state, NOW + 36 * 60, print, lambda r: gh, clock=lambda: NOW + 36 * 60)
+    assert not [c for c in gh.calls if c[0] == "PUT"]
+
+
+def test_a_notes_fix_is_tried_once_per_finding_even_after_a_green_push():
+    gh = GH({1: pr(1)})
+    gh.reviews = [CR_REVIEW]
+    tries = []
+    cfg = {"night_fix": {}}
+    st = {}
+    so.run({**CFG, **cfg}, st, NOW, print, lambda r: gh, lambda f, v: tries.append(v["fix"]) or {
+        "kind": "pushed", "line": "x"}, lambda: False, ns.NEVER, "connabyss", lambda r: True, lambda r: True)
+    assert tries == ["notes"]
+    st["next_sort"] = 0
+    so.run({**CFG, **cfg}, st, NOW + 3600, print, lambda r: gh, lambda f, v: tries.append(v["fix"]) or {
+        "kind": "pushed", "line": "x"}, lambda: False, ns.NEVER, "connabyss", lambda r: True, lambda r: True)
+    assert tries == ["notes"] and "already tried" in st["sorted"]["board"][0]["why"]
+
+
+def test_a_review_list_read_to_its_cap_never_reads_as_no_notes():
+    gh = GH({1: pr(1)})
+    gh.reviews = [{"user": {"login": "coderabbitai[bot]"}, "commit_id": SHA}] * 1000
+    st, _, _ = sort_pass(gh)
+    assert not [c for c in gh.calls if c[0] == "PUT"] and st["sorted"]["board"][0]["bucket"] == "hold"

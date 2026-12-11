@@ -288,10 +288,29 @@ shift writes its own, every `sort_every_minutes` (30), for every open pull reque
 
 | Bucket | When | What it does |
 | --- | --- | --- |
-| merge | green, clean, CodeRabbit reviewed it, no open thread, not behind main | squash-merges it pinned to that commit; one per repo per pass |
-| fix | one of ours: an exact CodeRabbit suggestion, a red lint or test check, or behind main | tries the fix in a sandbox ([night_fix.py](night_fix.py)) |
-| wait | CI running, or no CodeRabbit review yet | nothing |
-| hold | a draft, a hold label, `.github/`, `CLAUDE.md`, `.coderabbit.yaml`, `releases/`, a version bump, a conflict, a red check no machine fixes, an open thread without a suggestion, an outside contributor's pull request, the site | nothing; the ping says why |
+| merge | check runs AND commit statuses green, clean, CodeRabbit reviewed it, no open thread, no unanswered CodeRabbit note, nobody asking for changes, not behind main, last push over `quiet_minutes` (20) ago | squash-merges it pinned to that commit; one per repo per pass |
+| fix | one of ours: an exact CodeRabbit suggestion, CodeRabbit notes (notes_fix on), a red lint or test check, or behind main | tries the fix in a sandbox ([night_fix.py](night_fix.py)) |
+| wait | CI running, no CodeRabbit review yet, or pushed less than `quiet_minutes` ago | nothing |
+| hold | a draft, a hold label, `.github/`, `CLAUDE.md`, `.coderabbit.yaml`, `releases/`, a version bump, a PR into another branch, changes requested, a conflict, a red check no machine fixes, an open thread without a suggestion, unanswered CodeRabbit notes, an outside contributor's pull request, the site | nothing; the ping says why and who acts |
+
+**Who acts on a hold.** Each hold names one: `ch` (only what CH alone may do: the site, a hold label, his files, a
+release, a first-time contributor's first CI run), `claude` (a conflict on ours, a red check no machine fixes,
+review notes, an outside PR ready for its review) or `author` (an outside contributor's turn). Only `ch` reaches his
+phone (the fast lane and "Needs you", each line starting with the one thing to do). Claude's turn goes in one bot
+comment on `night_shift_issue`, edited in place whenever the list changes, and in a folded section of the ping.
+
+**CodeRabbit's notes.** CodeRabbit now writes its findings into the review body, one item each, with no thread to
+resolve (bite PR 395 had 8 and not one thread), so "no open thread" no longer means "nothing open". Every finding
+counts until the owner, our bots or an outside PR's author comments after that review: the repos' rule is fixed or
+answered, and plain code can't tell fixed, so it waits for the answer. The older layout's nitpick sections count
+too, and so do its architecture findings. A handoff never merges past them either. On ours, with `"notes_fix":
+true` in that repo's `night_fix` entry (its own switch, off by default: review text steering code that then runs on
+the PC is a separate choice from `model_fix`), the local model gets each finding's "prompt to fix" (as untrusted
+text) and the same edit limits as a test fix; the full suite judges, then CodeRabbit reviews the new commit.
+
+**Quiet window**: a PR waits `quiet_minutes` (20) after its head is first seen (or its commit date, whichever is
+later), since a commit can be pushed days after it was made. Commit statuses are read through the app's token, or
+GitHub's public API when the token may not read them; a status list it can't read to the end is never green.
 
 **Sandbox fixes, the tests judge.** A fresh shallow clone of the branch in a temp folder, the head checked against
 the commit it sorted, the fix, then the repo's full test command from `night_fix` in night_clerk.json. Only a pass
@@ -302,9 +321,12 @@ outputs or CH's files are refused. Model test fixes are off unless that repo's `
 `"model_fix": true`, because model-written code runs on the PC beside the app key before CI sees it. Behind main: GitHub's "update branch", pinned to the head. A repo with no test
 command in `night_fix` gets no sandbox fixes. The token reaches git only as a one-off header, never on disk.
 
-**Outside contributors**: never run, changed or pushed to. Green ones are held for a person to review (or merged
-when `"auto_merge_outside": true`). One that needs its author (red check, conflict, open thread) gets one comment
-saying what's wrong, edited in place, never twice for the same commit (`"outside_comments": false` turns it off).
+**Outside contributors**: never run, changed or pushed to. Green ones are held for Claude to review (or merged
+when `"auto_merge_outside": true`). One that needs its author (red check, conflict, open thread, CodeRabbit notes,
+which it lists) gets one comment saying what's wrong, edited in place, never twice for the same commit. One that's
+waiting on us gets one short holding reply per kind of wait, so nobody meets silence: "in line for a review", or
+"GitHub waits for a maintainer to approve your first CI run" (a first-time contributor's workflows don't start
+until then; that one goes to CH). `"outside_comments": false` turns both off.
 
 **The 10 PM ping**: once a day on the first pass at or after `ping_hour` (22, PC time), one new comment on
 `ping_issue` (default: `night_shift_issue`), posted by the bot and starting with `@owner` so it reaches the owner's
@@ -314,7 +336,7 @@ progress, every item linked. No news at all, no ping.
 **Bot-raised issues**: nobody is notified when a bot opens or reopens an issue (findability reports, watchdog, Docs
 Keeper, Siege, the README smoke robot). Each pass also sorts every open bot issue on `issue_sort_repos` (the five
 repos, site included) into robot (a contributor shelf or bot job has it), claude or ch (secrets, permissions, a
-deploy, a decision, the site). Ledgers, live logs and the handoff are skipped. Any open over `issue_alert_hours` (6)
+deploy, a decision, the site). Ledgers, live logs, the handoff and the night-shift kit's report issues are skipped. Any open over `issue_alert_hours` (6)
 goes at the top of the ping with its link. A repo the app isn't installed on is read through GitHub's public
 API (the ping says which), and one it can't read at all is named.
 

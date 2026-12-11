@@ -51,6 +51,9 @@ class Fake:
             return {"content": base64.b64encode(self.file.encode()).decode(), "sha": "blob1"}
         if "/check-runs" in path:
             return {"check_runs": [{"name": "test", "status": "completed", "conclusion": self.conclusion}]}
+        if "/status?" in path:
+            st = getattr(self, "statuses", [])
+            return {"statuses": st, "total_count": len(st)}
         raise AssertionError(path)
 
     def pages(self, path, limit=10):
@@ -217,3 +220,11 @@ def test_a_shift_that_ends_mid_put_back_says_what_is_left_and_keeps_it():
     lines = ns.leftovers(st)
     assert "still to put back" in lines[0] and "x.py" in lines[0] and not st["suggest_watch"]
     assert st["suggest_unfinished"][0]["files"]["x.py"]["old"], "the old contents stay saved"
+
+
+def test_green_check_runs_with_a_red_commit_status_read_red_like_the_sort():
+    gh = Fake()
+    gh.statuses = [{"context": "ci/legacy", "state": "failure"}]
+    assert ns.checks(gh, "connabyss/bite", SHA) == "red"
+    gh.statuses = [{"context": "ci/legacy", "state": "pending"}]
+    assert ns.checks(gh, "connabyss/bite", SHA) == "waiting"
