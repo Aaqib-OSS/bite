@@ -77,14 +77,23 @@ def ask(url, model, timeout=180):
         raise ValueError(f"LM Studio's answer had no message ({type(e).__name__})") from None
 
 
-def attack(clone, url, model, asker=None, runner=None):
-    """(program, what Past Forever said) for one model, or (None, why it sits out). Only loops that run are kept."""
+def same(src):
+    """A loop's shape for the no-repeats check: spacing and blank lines don't make a new attack."""
+    return "\n".join(" ".join(line.split()) for line in src.strip().splitlines() if line.strip())
+
+
+def attack(clone, url, model, asker=None, runner=None, seen=()):
+    """(program, what Past Forever said) for one model, or (None, why it sits out). Only loops that run are kept,
+    and never one the house already sent (12-11: the same x = x ^ x loop went out three nights running)."""
     asker, runner = asker or ask, runner or pf_teammate.run_pf
     why = "no answer"
     for _ in range(TRIES):
         src = unfence(asker(url, model))
         if not looks_like_loop(src):
             why = "its answer wasn't a three-line loop"
+            continue
+        if same(src) in seen:
+            why = "it only came up with loops the house already sent"
             continue
         ok, out = runner(clone, src)
         if ok:
@@ -140,6 +149,18 @@ def already_opened(gh, repo, me, model, start, end):
     return False
 
 
+def sent_before(clerk, repo, pages=10):
+    """The loops the house has sent, read fresh from its own past attack issues on GitHub every night (the newest
+    1,000). GitHub is the record, so a reply lost after GitHub took an attack can't make the house forget it."""
+    me = clerk.cfg.get("bot_login", "night-clerk-bite[bot]")
+    old = []
+    for it in clerk.gh.pages(f"/repos/{repo}/issues?creator={me}&state=all&labels=siege", limit=pages):
+        m = re.search(r"### Your loop\s*```text\n(.*?)\n```", str(it.get("body") or ""), re.S)
+        if m:
+            old.append(same(m.group(1)))
+    return old
+
+
 def run(clerk, repo):
     """One pass for Night Clerk: on past-forever, once a day at or after siege_hour, one attack per model."""
     if repo != REPO or (HERE / OFF).exists():
@@ -154,12 +175,17 @@ def run(clerk, repo):
     todo = [m for m in dict.fromkeys(clerk.cfg.get("siege_models", [])) if m not in st["done"]]  # each model once
     if not todo or not clerk.brain.local_up():
         return
+    try:
+        sent = sent_before(clerk, repo)
+    except OSError as e:  # can't read past attacks: send nothing rather than risk a repeat
+        clerk.log(f"~ Siege house: couldn't read past attacks ({e})")
+        return
     clone = clerk.fresh_copy(repo)
     for model in todo:
         if (HERE / OFF).exists():
             return
         try:
-            src, said = attack(clone, clerk.cfg["lmstudio_url"], model)
+            src, said = attack(clone, clerk.cfg["lmstudio_url"], model, seen=set(sent))
         except pf_teammate.EngineTrouble as e:  # this PC's problem: stop, try again next pass
             clerk.log(f"~ Siege house stopped this pass: {e}")
             return
@@ -189,6 +215,7 @@ def run(clerk, repo):
             clerk.log(f"Siege house: couldn't open {model}'s attack ({e})")
             continue
         st["done"].append(model)
+        sent.append(same(src))  # the next model tonight can't send it either
         clerk.log(f"Siege house: {model} attacked ({said})")
 
 

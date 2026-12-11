@@ -47,7 +47,8 @@ def fake(monkeypatch, answers, runs=True):
 
     def ask(url, model):
         asked.append(model)
-        return answers.pop(0) if answers else LOOP
+        # each model thinks up its own loop unless a test says otherwise (two equal loops are a repeat now)
+        return answers.pop(0) if answers else (LOOP if len(asked) == 2 else LOOP.replace("x = 3", f"x = {len(asked) + 3}"))
 
     monkeypatch.setattr(s, "ask", ask)
     monkeypatch.setattr(s.pf_teammate, "run_pf", lambda clone, src: (runs, "can't see the end" if runs else "error: bad"))
@@ -207,3 +208,54 @@ def test_a_fenced_answer_with_a_space_after_the_backticks_is_still_a_loop():
 def test_by_default_only_the_model_the_other_jobs_keep_loaded_attacks():
     import night_clerk
     assert night_clerk.DEFAULTS["siege_models"] == ["openai/gpt-oss-20b"]
+
+
+def test_a_loop_the_house_already_sent_is_never_sent_again(monkeypatch, tmp_path):
+    # 12-11 structure audit: gpt-oss-20b sent "x = 2 / x = x ^ x" three nights running (PF issues 142, 160, 165)
+    monkeypatch.setattr(s, "HERE", tmp_path)
+    old = "x = 2\nforever: x = x ^ x\nshow x"
+    fake(monkeypatch, [old, " x = 2\n\nforever:  x = x ^ x\nshow x ", old])
+    c = Clerk(models=("openai/gpt-oss-20b",))
+    c.listed.append({"body": "### Your loop\n\n```text\n" + old + "\n```\n\n### Which AI wrote it?\n\ngpt-oss-20b\n",
+                     "created_at": "2026-12-07T09:00:00Z"})
+    s.run(c, s.REPO)
+    assert c.opened == [] and "already sent" in c.logs[-1]  # read from GitHub the first time, spacing ignored
+
+
+def test_two_models_the_same_night_cannot_send_the_same_loop(monkeypatch, tmp_path):
+    monkeypatch.setattr(s, "HERE", tmp_path)
+    fake(monkeypatch, [LOOP, LOOP, LOOP, LOOP])
+    c = Clerk()
+    s.run(c, s.REPO)
+    assert len(c.opened) == 1 and "already sent" in c.logs[-1]
+
+
+def test_a_loop_github_took_is_not_resent_after_a_lost_reply(monkeypatch, tmp_path):
+    # CodeRabbit on bite 422: GitHub can take the issue while its reply is lost, so nothing local remembers it.
+    # The house re-reads its past attacks from GitHub every night, so tomorrow still knows.
+    monkeypatch.setattr(s, "HERE", tmp_path)
+    fake(monkeypatch, [LOOP])
+    c = Clerk(models=("openai/gpt-oss-20b",))
+
+    def lost(fn, path, data):
+        c.listed.append({"body": data["body"], "created_at": "2026-12-08T09:00:00Z"})
+        raise OSError("connection reset")
+    c.write = lost
+    s.run(c, s.REPO)
+    tomorrow = Clerk(models=("openai/gpt-oss-20b",))
+    tomorrow.listed.extend(c.listed)
+    tomorrow.state = c.state  # the same saved state the PC keeps between nights
+    tomorrow.local_time = lambda: datetime.datetime(2026, 12, 9, 5)
+    fake(monkeypatch, [LOOP, LOOP, LOOP])
+    s.run(tomorrow, s.REPO)
+    assert tomorrow.opened == [] and "already sent" in tomorrow.logs[-1]
+
+
+def test_the_house_reads_up_to_1000_past_attacks():
+    asked = []
+    c = Clerk()
+    c.gh.pages = lambda path, limit=10: asked.append(limit) or []
+    s.sent_before(c, s.REPO)
+    assert asked == [10]
+
+

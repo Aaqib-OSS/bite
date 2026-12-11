@@ -232,6 +232,9 @@ def bot_comment_flags(login, body, item_author):
     return [f for f in flags if not f.startswith("names ")]
 
 
+OUTSIDE_ROBOTS = ("coderabbitai[bot]",)
+
+
 def pings_ch(body):
     """True when a comment @mentions CH in its words (not inside code)."""
     return re.search(r"(?<![\w@/])@connabyss\b(?![-/])", cd.CODE.sub(" ", body or "")) is not None
@@ -342,8 +345,14 @@ def render(rows, state, now, errors=()):
                       for label, url, (what, owner) in ((lb, u, split_owner(t)) for lb, u, t in rest)] + ["", "</details>",
                                                                                                     ""]
     if fixed:
+        # one line per thing, newest wording, with a count: the 12-11 board listed one robot 5 times (structure audit)
+        once = {}
+        for label, url, text in fixed:
+            once.pop((label, url), None)
+            once[(label, url)] = (text, sum(1 for f in fixed if (f[0], f[1]) == (label, url)))
         lines += [f"<details><summary>Fixed by itself in the last day: {len(fixed)}</summary>", ""]
-        lines += [f"- [{label}]({url}): {text}" for label, url, text in fixed] + ["", "</details>", ""]
+        lines += [f"- [{label}]({url}): {text}" + (f" ({n} times)" if n > 1 else "")
+                  for (label, url), (text, n) in once.items()] + ["", "</details>", ""]
     lines += [ch_load(load), ""]
     # plain lines, not <sub>: GitHub sets sub's line height to 0, so a wrapped one overprints itself on a phone
     lines += [f"Board as of {stamp}. It changes only when the list does. "
@@ -695,7 +704,8 @@ class Desk(cd.GitHub):
                 for flag in bot_comment_flags(login, body, author):
                     rows.append((f"{r['name']} {num}, {login}'s comment", c["html_url"], f"{flag}. Owner: check-in "
                                  "(fix the robot's wording)"))
-                if is_bot(login) and pings_ch(body):
+                # CodeRabbit is someone else's robot: its @mentions aren't ours to move into the nightly ping
+                if is_bot(login) and login not in OUTSIDE_ROBOTS and pings_ch(body):
                     self.ch_asks.append((login, c["html_url"]))
                     if not expected_ping(body):
                         pings.setdefault(login, []).append((c["created_at"], c["html_url"]))

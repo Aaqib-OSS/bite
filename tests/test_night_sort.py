@@ -319,13 +319,41 @@ def test_the_ping_lists_bot_issues_open_over_6_hours_first_with_links_and_names_
     assert body.index("Bot issues open") < body.index("Merged since last ping")
 
 
-def test_an_old_bot_issue_alone_is_enough_to_send_the_ping():
+def test_an_old_bot_issue_that_needs_ch_sends_the_ping_but_one_for_claude_does_not():
+    # 12-11 structure audit: the ping buzzes CH's phone, so only something that needs HIM sends it
+    cfg = {**CFG, "utc_offset_hours": -5, "ping_issue": {"repo": REPO, "number": 380}}
+    for bucket, sent in (("ch", 1), ("claude", 0), ("robot", 0)):
+        gh = GH({})
+        old = {"repo": REPO, "pr": 9, "title": "t", "bucket": bucket, "why": "w", "url": "u", "opened": NOW - 86400}
+        so.ping(cfg, {"issues": {"board": [old], "unread": []}}, NOW, print, lambda r: gh, "connabyss", lambda: False)
+        assert len(gh.calls) == sent, bucket
+
+
+def test_no_ping_to_say_nothing_needs_ch_even_on_a_busy_night():
+    # 12-11, bite 380 comment 7608320410: "@connabyss ... Nothing needs you tonight." buzzed his phone for nothing
     gh = GH({})
     cfg = {**CFG, "utc_offset_hours": -5, "ping_issue": {"repo": REPO, "number": 380}}
-    old = {"repo": REPO, "pr": 9, "title": "t", "bucket": "claude", "why": "w", "url": "u", "opened": NOW - 86400}
-    assert so.ping(cfg, {"issues": {"board": [old], "unread": []}}, NOW, print, lambda r: gh, "connabyss",
-                   lambda: False)
-    assert len(gh.calls) == 1
+    busy = [b for b in BOARD if b.get("needs") != "ch"] + [
+        {"repo": REPO, "pr": 7, "title": "x", "url": "u", "bucket": "hold", "why": "w", "needs": "claude"}]
+    st = {"sorted": {"board": busy}, "events": EVENTS}
+    assert so.ping(cfg, st, NOW, print, lambda r: gh, "connabyss", lambda: False) is None and gh.calls == []
+    old = [{"repo": REPO, "pr": 9, "title": "t", "bucket": "ch", "why": "w", "url": "u", "opened": NOW - 86400}]
+    body = so.ping({**cfg, "dry_run": False}, {"issues": {"board": old, "unread": []}}, NOW, print,
+                   lambda r: gh, "connabyss", lambda: False)  # empty PR board, one old issue for CH: a real ping
+    assert body and len(gh.calls) == 1 and "Nothing needs you" not in body
+
+
+def test_a_quiet_night_keeps_its_merges_for_the_next_real_ping():
+    # CodeRabbit on bite 422: a skipped night moved last_ping on, so a 9 PM merge never showed in the next ping
+    cfg = {**CFG, "utc_offset_hours": -5, "ping_issue": {"repo": REPO, "number": 380}}
+    merged = [{"t": NOW - 3600, "kind": "merged", "repo": REPO, "pr": 77, "title": "quiet night merge", "url": "u", "note": ""}]
+    st = {"events": merged, "last_ping": NOW - 2 * 86400}
+    assert so.ping(cfg, st, NOW, print, lambda r: GH({}), "connabyss", lambda: False) is None
+    st["issues"] = {"board": [{"repo": REPO, "pr": 9, "title": "t", "bucket": "ch", "why": "w", "url": "u",
+                               "opened": NOW - 86400}], "unread": []}
+    st.pop("last_ping_day")
+    body = so.ping(cfg, st, NOW + 86400, print, lambda r: GH({}), "connabyss", lambda: False)
+    assert body and "quiet night merge" in body
 
 
 # ---------------------------------------------------------------- the sandbox
@@ -864,12 +892,20 @@ def test_profile_and_site_prs_are_listed_in_the_ping_read_publicly_when_the_app_
     assert "public API" in body and site in body
 
 
-def test_open_profile_prs_alone_are_enough_to_send_the_ping():
+def test_open_profile_prs_alone_no_longer_send_the_ping():
+    # CH gave Claude merge rights on every repo (12-10), so an open profile PR isn't his job: no buzz for it
     gh = GH({})
     cfg = {**CFG, "utc_offset_hours": -5, "ping_issue": {"repo": REPO, "number": 380}}
     p = {"repo": "connabyss/connabyss", "pr": 80, "title": "t", "url": "u", "opened": NOW - 60, "draft": False}
     assert so.ping(cfg, {"issues": {"board": [], "prs": [p], "unread": [], "public": []}}, NOW, print,
-                   lambda r: gh, "connabyss", lambda: False)
+                   lambda r: gh, "connabyss", lambda: False) is None and gh.calls == []
+
+
+def test_the_outside_note_says_what_is_wrong_without_the_boards_label():
+    # 12-11, bite PR 414: "Quick heads-up ...: outside contributor: test (ubuntu-latest, 3.10) is red"
+    assert so.plain_why("outside contributor: test (ubuntu-latest, 3.10) is red") == "test (ubuntu-latest, 3.10) is red"
+    assert so.plain_why("outside contributor, 3 commit(s) behind main") == "3 commit(s) behind main"
+    assert so.plain_why("CI still running") == "CI still running"
 
 
 class OpenPRs:
@@ -1210,6 +1246,7 @@ def test_an_outside_authors_note_lists_coderabbits_notes():
     body = gh.calls[0][2]["body"]
     assert "Also check for a separate legacy read." in body and "`bot/explain_back.py`" in body
     assert "a push alone doesn't" in body
+    assert "outside contributor" not in body  # the board's label stays on the board (12-11, bite PR 414)
 
 
 def test_the_ping_says_what_ch_does_first_and_lists_claudes_turn_apart():

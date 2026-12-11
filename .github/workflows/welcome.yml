@@ -167,7 +167,7 @@ jobs:
           $more"; fi
             case $n in 1|5|10) text="$text
 
-          It also earned a permanent gene in the [profile art](https://github.com/connabyss/connabyss/blob/art/DNA.md), credited to you. You can watch it in the [Machine Room](https://connabyss.github.io/room/)." ;; esac
+          It is also saved for good in my [profile art](https://github.com/connabyss/connabyss/blob/art/DNA.md), with your name on it, and shows as a gold diamond on my [robot chart](https://connabyss.github.io/room/) today." ;; esac
             # one starter issue: open, unassigned and with no comments yet (a claim is a comment), closest to their past
             # titles; a failed lookup just falls back to the list
             open=$(gh api "repos/$REPO/issues?state=open&labels=good%20first%20issue&per_page=100" \

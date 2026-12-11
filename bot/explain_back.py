@@ -1,4 +1,4 @@
-"""Explain it back: a stranger's first read of the pages a pull request changes, by the local model on CH's PC.
+"""How a newcomer reads it (was "Explain it back"): a stranger's first read of the pages a pull request changes, by the local model on CH's PC.
 
 The ship gate (.github/workflows/ship-gate.yml in each repo) opens the repo's pages in a real browser and leaves
 their text on the repo's gate-shots branch (pr-N/text.json). This job keeps only the pages whose file the pull
@@ -10,6 +10,11 @@ A pull request that changes no page gets no section at all.
 The answer is short (CH 12-10: "so long lol"): one line on top, the detail folded in a <details>, at most three
 confusing points in the model's own words (a line copied off the page isn't an explanation, so it's dropped), and
 only jargon that really is on the page (a 20B model makes things up).
+It speaks only when there's a real problem (CH 12-11, connabyss PR 110: it graded a one-word fix "isn't clear yet"
+and cut a sentence off with "...."): a page a stranger finds unclear AND a reason in plain words (a confusing point
+or a word that's really on the page), or a changed part that doesn't get the pull request's point across at all.
+Small text fixes (under SMALL characters added to the pages) get nothing, and no sentence is ever cut short: a
+point too long to show whole is left out, never trimmed.
 Free: LM Studio only, no key. Off switch: a file named EXPLAIN_BACK_OFF next to this one, or jobs.explain_back false.
 Which repos: explain_back_repos in night_clerk.json (the app must be installed there).
 
@@ -33,6 +38,7 @@ PAGE_CHARS = 9000  # per page: well inside gpt-oss 20B's 16k context, with room 
 NEW_CHARS = 2500   # of that, the part the pull request added
 MAX_CONFUSING = 3  # in the whole section, not per page
 MAX_JARGON = 5
+SMALL = 120        # characters the pull request added to its pages; less is a small fix, nothing to grade
 
 READ_SYSTEM = (
     "You are a smart person who does not code, seeing this web page for the very first time. You only see its text "
@@ -151,36 +157,53 @@ def explained(points, text):
     return out
 
 
+def whole(clean, text, limit):
+    """The text whole, or cut after its last full sentence that fits, or nothing: never a sentence cut short."""
+    t = clean(text, 100000)
+    if len(t) <= limit:
+        return t
+    cut = max(t.rfind(". ", 0, limit), t.rfind("? ", 0, limit), t.rfind("! ", 0, limit))
+    return t[:cut + 1] if cut > 0 else ""
+
+
+def worth_saying(reads, match):
+    """Only a real problem earns a comment: an unclear page with a plain reason, or a point that doesn't get across."""
+    return any(not r["clear"] and (r["confusing"] or r["jargon"]) for r in reads.values()) or \
+        bool(match and match["match"] == "no")
+
+
 def body(sha, reads, match, clean):
     names = list(reads)
     unclear = [n for n in names if not reads[n]["clear"]]
     pages = ", ".join(f"**{clean(n, 60)}**" for n in names)
     head = f"{pages} reads clear" if not unclear else \
-        f"{', '.join(f'**{clean(n, 60)}**' for n in unclear)} {'aren' if len(unclear) > 1 else 'isn'}'t clear yet"
+        f"{', '.join(f'**{clean(n, 60)}**' for n in unclear)} could trip up a newcomer"
     if match:
         if match["match"] == "yes":
             head += ", and the changed part says what this pull request says it's for."
         else:
-            missing = clean(match["missing"], 200)
+            missing = whole(clean, match["missing"], 200)
             head += ("; the changed part only partly gets" if match["match"] == "partly" else
                      "; the changed part doesn't get") + " across what this pull request is for." + \
                 (f" A stranger would miss: {missing.rstrip('.')}." if missing else "")
     else:
         head += "."
-    lines = [MARK, f"**Explain it back** · `{sha[:7]}`: {head}", "",
-             "<details><summary>What a stranger got from the changed page"
+    lines = [MARK, f"**How a newcomer reads it** · `{sha[:7]}`: {head}", "",
+             "<details><summary>What a newcomer got from the changed page"
              f"{'s' if len(names) > 1 else ''} (local AI on the maintainer's PC; it can be wrong)</summary>", ""]
     left, words = MAX_CONFUSING, MAX_JARGON  # both limits are for the whole section, not per page
     for name, r in reads.items():
-        lines.append(f"**{clean(name, 60)}**: {'clear' if r['clear'] else 'not clear yet'}")
-        lines.append(f"- The new part, as a stranger reads it: {clean(r['new_part'], 240)}")
+        lines.append(f"**{clean(name, 60)}**: {'clear' if r['clear'] else 'could trip up a newcomer'}")
+        new = whole(clean, r["new_part"], 240)
+        if new:
+            lines.append(f"- The new part, as a newcomer reads it: {new}")
         if r["jargon"][:words]:
             lines.append("- Words that would lose a normal person: "
                          + ", ".join(f"`{clean(w, 40)}`" for w in r["jargon"][:words]))
         words -= min(words, len(r["jargon"]))
-        for c in r["confusing"][:left]:
-            lines.append(f"- Confusing: {clean(c, 200)}")
-        left -= min(left, len(r["confusing"]))
+        shown = [w for w in (whole(clean, c, 200) for c in r["confusing"]) if w][:left]
+        lines += [f"- Confusing: {c}" for c in shown]
+        left -= len(shown)
         lines.append("")
     lines.append("</details>")
     return "\n".join(lines)
@@ -209,6 +232,18 @@ def explain(brain, text, title, intro, changed=None):
     return reads, match
 
 
+def clear_card(clerk, repo, n, key):
+    """Take an earlier read off the pull request, if there is one. False when GitHub didn't answer."""
+    try:
+        comments = clerk.gh.pages(f"/repos/{repo}/issues/{n}/comments")
+        if clerk.card_of(comments, MARK)[1].get(MARK):
+            clerk.post_or_edit(repo, n, "", mark=MARK, comments=comments)
+    except (OSError, ValueError) as e:
+        clerk.log(f"~ explain-back: couldn't clear the old read on {key} ({e}); next pass")
+        return False
+    return True
+
+
 def run(clerk, repo, opener=urllib.request.urlopen, clean=None):
     if (HERE / OFF).exists() or repo not in clerk.cfg.get("explain_back_repos", []):
         return
@@ -230,26 +265,27 @@ def run(clerk, repo, opener=urllib.request.urlopen, clean=None):
         if changed is None:
             clerk.log(f"~ explain-back: couldn't tell which pages {key} changes; next pass")
             continue
-        if not any(p in changed for p in text["pages"]):
-            # it touches no page a stranger reads (an image or the gate's own files): nothing to say, and a read left
-            # from an earlier commit that did change a page comes off the card (a failed edit is tried next pass)
-            try:
-                comments = clerk.gh.pages(f"/repos/{repo}/issues/{n}/comments")
-                if clerk.card_of(comments, MARK)[1].get(MARK):
-                    clerk.post_or_edit(repo, n, "", mark=MARK, comments=comments)
-            except (OSError, ValueError) as e:
-                clerk.log(f"~ explain-back: couldn't clear the old read on {key} ({e}); next pass")
-                continue
-            done[key] = sha
+        added = sum(len(v) for p, v in changed.items() if p in text["pages"])
+        if not any(p in changed for p in text["pages"]) or added < SMALL:
+            # it touches no page a stranger reads (an image or the gate's own files), or only fixes a few words:
+            # nothing to say, and a read left from an earlier commit comes off (a failed edit is tried next pass)
+            if clear_card(clerk, repo, n, key):
+                done[key] = sha
             continue
         intro = re.sub(r"<!--.*?-->", "", pr.get("body") or "", flags=re.S)
         reads, match = explain(clerk.brain, text, pr.get("title", ""), intro, changed)
         if not reads:
             clerk.log(f"~ explain-back: no usable answer for {key}; next pass")
             continue
+        complete = len(reads) == sum(p in changed for p in text["pages"]) and match
+        if not worth_saying(reads, match):  # reads fine: a second robot voice on the PR says nothing new
+            if clear_card(clerk, repo, n, key) and complete:
+                done[key] = sha
+            clerk.log(f"explain-back: {key} at {sha[:7]} reads fine, nothing posted")
+            continue
         clerk.post_or_edit(repo, n, body(sha, reads, match, clean), mark=MARK)
-        if len(reads) == sum(p in changed for p in text["pages"]) and match:  # a page or the comparison that came
-            done[key] = sha                                                     # back empty gets another try
+        if complete:  # a page or the comparison that came back empty gets another try
+            done[key] = sha
         clerk.log(f"explain-back: {key} at {sha[:7]}: " + ", ".join(
             f"{p} {'clear' if r['clear'] else 'unclear'}" for p, r in reads.items()))
 

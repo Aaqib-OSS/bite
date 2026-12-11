@@ -384,8 +384,8 @@ def test_config_merges_jobs(tmp_path):
     p = tmp_path / "c.json"
     p.write_text(json.dumps({"app_id": "1", "jobs": {"label": False}}), encoding="utf-8")
     cfg = nc.load_config(p)
-    assert cfg["app_id"] == "1" and cfg["jobs"] == {"explain": True, "digest": False, "label": False,
-                                                    "referee": True, "idea": False, "shelf": False, "teammate": False, "trawl_teammate": False,
+    assert cfg["app_id"] == "1" and cfg["jobs"] == {"explain": False, "digest": False, "label": False,
+                                                    "referee": False, "idea": False, "shelf": False, "teammate": False, "trawl_teammate": False,
                                                     "siege": True, "hunt": False, "wake": False,
                                                     "hire": False, "taste": False, "scout": False, "explain_back": False,
                                                     "night_shift": False, "night_sort": False}  # merges nothing until CH turns it on
@@ -400,6 +400,15 @@ def test_the_night_ledger_jobs_stay_retired_even_when_an_old_config_turns_them_o
                  encoding="utf-8")
     jobs = nc.load_config(p)["jobs"]
     assert [jobs[j] for j in ("digest", "idea", "hire", "taste")] == [False] * 4 and jobs["label"] is True
+
+
+def test_explain_and_referee_stay_retired_even_when_the_pcs_config_turns_them_on(tmp_path):
+    # 12-11 structure audit: 145 "ledger entry" notes repeated each PR's lesson and CodeRabbit, and named a closed
+    # ledger (PF PR 190, 20:05Z); the referee's job went to the check-in's CodeRabbit note. The PC's json says true.
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"jobs": {"explain": True, "referee": True, "label": True}}), encoding="utf-8")
+    jobs = nc.load_config(p)["jobs"]
+    assert jobs["explain"] is False and jobs["referee"] is False and jobs["label"] is True
 
 
 def test_dry_run_posts_nothing():

@@ -13,10 +13,10 @@ bot fixer and the weekly helper), for free, on the local model.
 
 | Job | What happens | Brain |
 | --- | --- | --- |
-| explain | On each pull request from the maintainer, one note (on an outside contributor's pull request it goes in the morning digest only, unless `explain_outside` is true; the digest lists pull requests that opened or merged since the last one, with the newest note, so a note refreshed in between shows up when the pull request merges; a note already posted on an outside pull request before this rule keeps being refreshed; turning `explain_outside` on posts notes from the next commit on, not for a commit already explained): **what changed**, **why**, and **one thing to learn**. Edited in place when new commits land. | Local model in LM Studio only, so it costs nothing. A diff too long to read at once is read in parts (up to 8), and the note is written from those parts. |
+| explain | **Retired 12-11** (structure audit): its note on every pull request repeated the PR's own 3-line lesson and CodeRabbit's summary. It stays off even if `night_clerk.json` turns it on. | - |
 | digest | Each morning (8 AM PC time, or the first time the PC is on after that), one entry on the pinned **The Night Ledger** issue: what merged, what opened, new issues, and the night's lessons. Quiet nights post nothing. | None: plain code rolls up its own notes. |
 | label | New issues with no label get one or two from a fixed list (bug, documentation, enhancement, question, accessibility, plus fool-bite on bite). No comment. | Local model |
-| referee | When a review bot (CodeRabbit, Copilot, Bite ...) asks for a change on a pull request, one comment that weighs what the bots said: **fix it**, **skip it** or **maintainer decides** for each point, with a reason and, for a fix, the suggested change as text. With two or more bots it also says when they disagree. Edited in place when the bots say something new, and after a new push: between full passes it takes a quick look every `watch_seconds` (60 by default), so the verdict is usually weighed again within a minute or two. A long full pass or a slow model answer can delay that, so it's best effort. When it finds nothing to act on and hasn't spoken yet, it posts nothing, and it only speaks up when two or more bots asked for something (one bot's ask is already on the page in its own words). **It only suggests**: its token can't push, so nothing changes until CH or a helper makes the change. Newest bot remarks are read first, so a new disagreement is never the part cut to fit. | Local model |
+| referee | **Retired 12-11** (structure audit): the check-in now posts one note per CodeRabbit round saying which findings need a change. It stays off even if `night_clerk.json` turns it on. | - |
 | idea | Once a week (Monday 10 AM PC time, or the first pass after it that week, so a PC that was off on Monday posts it on the next day it's on), one small, concrete improvement for each repo on that repo's ledger issue, from its README, open issues and recent merges. A suggestion, not a pull request. | Local model |
 
 Welcoming newcomers stays with `welcome.yml`. Each repo gets its own ledger issue.
@@ -214,17 +214,22 @@ GitHub's timer did start counts, so nothing runs twice.
   GitHub's timer goes first when it works.
 - Off switch: a file named `WAKE_OFF` next to the bot, or `"wake": false` in `jobs`.
 
-## Explain it back (job `explain_back`)
+## How a newcomer reads it (job `explain_back`, was "Explain it back")
 
 The ship gate (`.github/workflows/ship-gate.yml` in each repo) screenshots the repo's pages and leaves their text
 on that repo's `gate-shots` branch. This job keeps only the pages whose file the pull request really changed (the
 gate's `.github/ship-gate.json` says which file each page is) and has the local model read each like a stranger who
 doesn't code, paying most attention to the part the pull request added. Then, separately, it compares the stranger's
 read of those new parts (not the whole page) with what the pull request says it's for. The answer goes in Night
-Clerk's one comment as an "Explain it back" section, refreshed on each new commit: one line on top, the detail
+Clerk's one comment as a "How a newcomer reads it" section, refreshed on each new commit: one line on top, the detail
 folded in a `<details>`.
 
-- A pull request that changes no page (code only, or an image) gets no section.
+- It speaks only about a real problem (12-11, after it graded a one-word fix "isn't clear yet" on connabyss PR 110):
+  a page that could trip up a newcomer AND a plain reason (a confusing point or a jargon word really on the page), or
+  a changed part that misses the pull request's point. A page that reads fine gets nothing, and an old read comes off.
+- A pull request that changes no page (code only, or an image), or adds under 120 characters to its pages, gets no
+  section.
+- No sentence is ever cut short: a point too long to show whole is left out.
 - At most three confusing points in the whole section, each in the model's own words: a line copied off the page,
   or a scrap under six words, is dropped. At most five jargon words, and only words really on the page.
 - Repos: `explain_back_repos` in night_clerk.json. A repo there that isn't in `repos` gets only this job. The app

@@ -379,6 +379,12 @@ def tidy_review_asks(gh, f, dry_run, log, stopped):
         log(f"night shift: took down a spent CodeRabbit ask on {f['repo']}#{f['pr']}")
 
 
+def plain_why(why):
+    """The board's reason, said to the contributor: "outside contributor: X is red" -> "X is red". The label is for
+    the board; in a sentence to the person it read as a leaked field (12-11, bite PR 414)."""
+    return re.sub(r"^outside contributor[,:]\s*", "", why)
+
+
 def outside_note(gh, f, verdict, dry_run, log, stopped=lambda: False):
     """One comment on an outside pull request that needs its author, edited in place; never twice for one commit."""
     repo, pr = f["repo"], f["pr"]
@@ -388,12 +394,13 @@ def outside_note(gh, f, verdict, dry_run, log, stopped=lambda: False):
         notes = ("\n\nCodeRabbit's notes are in its review above:" + notes + "\n\nOnce you've pushed fixes, "
                  "leave one reply here saying what you fixed and why you skipped any: the reply is what counts, a "
                  "push alone doesn't.")
-    body = (f"Hi @{f['author']}! Quick heads-up from the maintainer's night shift bot: {verdict['why']} on "
+    why = plain_why(verdict["why"])
+    body = (f"Hi @{f['author']}! Quick heads-up from the maintainer's night shift bot: {why} on "
             f"`{f['sha'][:7]}`. Nothing is merged while that's open. Once it's sorted, a person reviews it.{notes}\n\n"
             f"<sub>Plain code on the maintainer's PC, no AI judging your code.</sub>\n\n{SORT_MARK} {f['sha']}")
     mine = [c for c in gh.pages(f"/repos/{repo}/issues/{pr}/comments") if SORT_MARK in (c.get("body") or "")
             and (c.get("user") or {}).get("type") == "Bot"]
-    if mine and f["sha"] in mine[-1]["body"] and verdict["why"] in mine[-1]["body"]:
+    if mine and f["sha"] in mine[-1]["body"] and why in mine[-1]["body"]:
         return False
     if dry_run:
         log(f"night shift (dry run): would note {repo}#{pr} for its author: {verdict['why']}")
@@ -867,8 +874,6 @@ def ping_body(owner, when, board, events, issue_board=(), unread=(), now=0, aler
     if needs:
         out += [f"**Needs you ({len(needs)})**", ""] + [f"- **{act(b['why'])}**: {link(b)} {b['title']} ({b['why']})"
                                                         for b in needs] + [""]
-    else:
-        out += ["**Nothing needs you tonight.**", ""]
     if old or unread:
         out += [f"**Bot issues open over {alert_hours} h ({len(old)})**", ""]
         out += [f"- {link(b)} {b['title']}: {who[b['bucket']]} ({b['why']}), open {age(now - b['opened'])}"
@@ -915,8 +920,12 @@ def ping(cfg, st, now, log, gh_for, owner, stopped):
     got = st.get("issues") or {}
     alert = float(cfg.get("issue_alert_hours", 6)) * 3600
     old = [b for b in got.get("board") or [] if now - b["opened"] > alert]  # a fresh bot issue alone is no news
-    if not events and not board and not old and not got.get("unread") and not got.get("prs"):
-        st["last_ping_day"], st["last_ping"] = day, now
+    # The ping buzzes CH's phone, so it only goes out when something needs HIM (12-11 structure audit: it had
+    # @mentioned him to say "Nothing needs you tonight"). Merges, Claude's turn and profile PRs wait for a night
+    # when he's needed; the board and the profile tiles show them meanwhile.
+    mine = [b for b in board if b["bucket"] == "hold" and b.get("needs") == "ch"]
+    if not mine and not any(b.get("bucket") == "ch" for b in old):
+        st["last_ping_day"] = day  # last_ping stays put: the next real ping still lists tonight's merges
         return None
     when = t.strftime("%a %b %d, %I %p").replace(" 0", " ")
     body = ping_body(owner, when, board, events, got.get("board") or [], got.get("unread") or [], now,

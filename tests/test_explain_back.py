@@ -39,7 +39,7 @@ class Clerk:
         self.brain = Brain()
         self.prs = [{"number": 7, "title": "Room: zoom", "body": "<!-- x -->Makes the timeline zoomable.",
                      "head": {"sha": "abc1234def", "repo": {"full_name": "connabyss/connabyss.github.io"}}}]
-        self.files = [{"filename": "room.html", "patch": "@@ -1 +1 @@\n-old\n+<p>Zoom the **timeline**</p>"},
+        self.files = [{"filename": "room.html", "patch": "@@ -1 +1 @@\n-old\n+<p>Zoom the **timeline**: drag across any stretch of the day to see each robot run up close, with its name, how long it took and a link to its log.</p>"},
                       {"filename": "README.md", "patch": "+A new line"}]
         prs, files = self.prs, self.files
         self.comments = []
@@ -73,7 +73,7 @@ def test_posts_a_strangers_read_once_per_commit_with_only_real_jargon():
     assert len(c.posted) == 1
     repo, n, body, mark = c.posted[0]
     assert (repo, n, mark) == ("connabyss/connabyss.github.io", 7, eb.MARK)
-    assert body.startswith(eb.MARK) and "not clear yet" in body and "only partly" in body
+    assert body.startswith(eb.MARK) and "could trip up a newcomer" in body and "only partly" in body
     assert "`Siege`" in body and "`workflow_run`" in body
     assert "quantum flux" not in body  # the model made it up: it's not on the page
     assert "<!-- x -->" not in c.brain.calls[-1]  # the pull request's hidden comments never reach the model
@@ -99,25 +99,51 @@ def test_only_listed_repos_and_never_a_fork():
     assert c.posted == []
 
 
-def test_a_clear_page_that_matches_says_so_without_a_missing_line():
+def test_a_page_that_reads_fine_gets_no_comment_and_an_old_one_comes_off():
+    # CH 12-11: a second robot voice on a pull request is only worth it when there's a real problem
     c = Clerk()
     c.brain = Brain(read={"new_part": "zoom", "jargon": [], "confusing": [], "clear": True},
                     match={"match": "yes", "missing": "nothing"})
+    c.comments.append({"body": eb.MARK + " old read"})
     eb.run(c, "connabyss/connabyss.github.io", opener=opener_for(TEXT))
-    body = c.posted[0][2]
-    assert "**room**: clear" in body and "says what this pull request says it's for" in body
-    assert "would miss" not in body
+    assert c.posted == [("connabyss/connabyss.github.io", 7, "", eb.MARK)]  # only the old read taken off
+    assert c.state["explain_back"]["connabyss/connabyss.github.io#7"] == "abc1234def"
 
+
+def test_unclear_with_no_reason_in_plain_words_is_not_a_verdict():
+    c = Clerk()
+    c.brain = Brain(read={"new_part": "zoom", "jargon": [], "confusing": [], "clear": False},
+                    match={"match": "partly", "missing": "x"})
+    eb.run(c, "connabyss/connabyss.github.io", opener=opener_for(TEXT))
+    assert c.posted == []
+
+
+def test_a_small_wording_fix_is_never_graded():
+    # connabyss PR 110: a one-word change got "isn't clear yet"
+    c = Clerk()
+    c.files[0]["patch"] = "@@ -1 +1 @@\n-every wiggle\n+every spike"
+    eb.run(c, "connabyss/connabyss.github.io", opener=opener_for(TEXT))
+    assert c.posted == [] and c.brain.calls == []
+
+
+def test_no_sentence_is_ever_cut_short():
+    long = "The new part shows a timeline. " + "It goes on and on about robots " * 12 + "and ends here."
+    body = eb.body("abc1234", {"room": {"new_part": long, "jargon": [], "clear": False,
+                                        "confusing": ["word " * 60 + "end."]}}, None,
+                   lambda t, limit=600: " ".join(str(t).split())[:limit])
+    assert "...." not in body and "…" not in body
+    assert "reads it: The new part shows a timeline.\n" in body and "Confusing" not in body
+    assert "Explain it back" not in body
 
 def test_a_page_the_model_left_blank_is_tried_again_next_pass():
     c = Clerk()
     c.brain = Brain(read={"new_part": "", "jargon": [], "confusing": [], "clear": False})
     two = {**TEXT, "pages": {**TEXT["pages"], "home": TEXT["pages"]["room"]}}
-    reads = iter([{"new_part": "a page", "jargon": [], "confusing": [], "clear": True},
+    bad = {"new_part": "a page", "jargon": ["Siege"], "confusing": [], "clear": False}
+    reads = iter([bad,
                   {"new_part": "", "jargon": [], "confusing": [], "clear": False}])
     c.brain.local = lambda system, user, schema: ({"match": "yes", "missing": ""} if "match" in schema["properties"]
-                                                  else next(reads, {"new_part": "a page",
-                                                                    "jargon": [], "confusing": [], "clear": True}))
+                                                  else next(reads, bad))
     eb.run(c, "connabyss/connabyss.github.io", opener=opener_for(two))
     assert len(c.posted) == 1 and "connabyss/connabyss.github.io#7" not in c.state["explain_back"]
     eb.run(c, "connabyss/connabyss.github.io", opener=opener_for(two))
@@ -207,4 +233,4 @@ def test_both_limits_hold_across_the_whole_section_and_a_trailing_ellipsis_is_dr
     body = c.posted[0][2]
     assert body.count("- Confusing:") == 3 and "button" not in body
     assert "`a1`" not in body and body.split("<details>")[1].count("`") == 2 * eb.MAX_JARGON
-    assert "**room**, **home** aren't clear yet" in body
+    assert "**room**, **home** could trip up a newcomer" in body

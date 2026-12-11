@@ -1,13 +1,12 @@
 """Night Clerk: CH's own bot for connabyss/bite, trawl and past-forever. It runs on CH's PC, not in GitHub Actions.
 
 It shows up on GitHub as night-clerk-bite[bot] (a GitHub App) and keeps the ledger while the PC is on:
-- explain: on each pull request, one note in plain words: what changed, why, and one thing to learn from it. It is
-  for people learning to code (CH included), not a review: tests and code checks stay with Bite and CodeRabbit.
-  Edited in place when new commits land. Written by a local model (LM Studio) only, so it costs nothing to run:
-  a diff too long for it to read at once is read in parts, and the note is written from those parts.
+- explain: RETIRED 12-11 (structure audit): its "ledger entry" on every pull request repeated the PR's own 3-line
+  lesson and CodeRabbit's summary, and named a ledger that was already closed.
 - digest: RETIRED 12-11 with the Night Ledger (see RETIRED): it was a daily roll-up nobody read.
 - label: new issues with no label get one or two of the repo's own labels, picked by the local model.
-- referee: when a review bot (CodeRabbit, Copilot, Bite ...) asks for a change on a pull request, one comment that
+- referee: RETIRED 12-11 (structure audit): the check-in's one CodeRabbit note per round does this now. It was:
+  when a review bot (CodeRabbit, Copilot, Bite ...) asks for a change on a pull request, one comment that
   weighs what the bots said: fix it or skip it, with a reason and a suggested change as text. With two or more bots
   it also says when they disagree. Edited in place when the bots say something new, and within about a minute
   of a new push in the usual case (watch_seconds, best effort), so a verdict doesn't sit on code that was fixed. When there's nothing to
@@ -171,7 +170,9 @@ DEFAULTS = {
 # reply, the weekly idea posted the same idea twice, and the monthly hiring and taste posts went on it too. What
 # merged is already on the profile's Shift Report, in each PR's lesson and in the 10 PM ping. These jobs stay off
 # even where an older night_clerk.json still turns them on.
-RETIRED = ("digest", "idea", "hire", "taste")
+# 12-11 structure audit: explain (145 "ledger entry" notes that repeated each PR's own lesson and CodeRabbit) and
+# referee (the check-in's CodeRabbit note replaced it) went too.
+RETIRED = ("digest", "idea", "hire", "taste", "explain", "referee")
 
 
 def load_config(path):

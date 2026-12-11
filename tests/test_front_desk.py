@@ -725,3 +725,27 @@ def test_a_robot_log_nobody_needs_to_pick_up_stays_off_the_board():
     assert not fd.robot_opened(log, NOW) and fd.robot_opened(dict(log, title="Listings out of date"), NOW)
     # a log that would otherwise be flagged (offered as a starter) is still left alone
     assert fd.robot_issue_flags(PF_179) != [] and fd.robot_issue_flags(dict(PF_179, title=log["title"])) == []
+
+
+def test_codeRabbits_mentions_of_ch_are_not_counted_as_our_robots_pinging_him():
+    # 12-11 board (bite issue 407) listed "coderabbitai pings": someone else's robot, nothing we can move
+    def comment(login, n):
+        return {"created_at": at(60).strftime("%Y-%m-%dT%H:%M:%SZ"), "user": {"login": login},
+                "body": "@connabyss see the review", "html_url": f"https://github.com/connabyss/bite/pull/{n}",
+                "issue_url": f"https://api.github.com/repos/connabyss/bite/issues/{n}"}
+
+    class Fake(fd.Desk):
+        def pages(self, path, cap=None, strict=False):
+            return [comment("coderabbitai[bot]", 1), comment("night-clerk-bite[bot]", 2)]
+
+    desk = Fake(None)
+    rows = desk.slips([{"name": "bite", "full_name": "connabyss/bite"}], NOW)
+    assert [r[0] for r in rows] == ["night-clerk-bite pings"] and [a[0] for a in desk.ch_asks] == ["night-clerk-bite[bot]"]
+
+
+def test_a_robot_fixed_five_times_is_one_line_with_a_count():
+    # 12-11 board: "Night shift kit trial ... started a run itself" listed 5 times in the fold
+    same = ("bite trial", "https://x/trial.yml", "it started a run itself")
+    body = fd.render({"waiting": [], "ci": [], "fixed": [same] * 5 + [("trawl welcome", "u", "started")]}, {}, NOW)
+    assert body.count("[bite trial]") == 1 and "(5 times)" in body and "[trawl welcome](u): started\n" in body
+    assert "Fixed by itself in the last day: 6" in body
