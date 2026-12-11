@@ -54,6 +54,9 @@ class FakeGitHub:
         assert nc.write_allowed("PATCH", path), path
         self.writes.append(("PATCH", path, data))
 
+    def delete_comment(self, repo, comment_id):
+        self.writes.append(("DELETE", f"/repos/{repo}/issues/comments/{comment_id}", None))
+
 
 class FakeBrain:
     def __init__(self, local=None, up=True):
@@ -1072,21 +1075,35 @@ def test_referee_stays_quiet_when_only_one_bot_asked():
 def test_every_job_shares_one_card_per_pull_request():
     gh = FakeGitHub(pulls=[pr()], files={7: [f("a.py")]})
     c = clerk(gh)
-    c.run()  # the plain-words note opens the card
+    c.run()  # an older Night Clerk opened the card with its plain-words note
     first = gh.writes[0]
     assert first[0] == "POST"
     # the next job edits that same comment instead of posting a second one
     card = {"id": 90, "user": CLERK, "updated_at": NEW, "body": first[2]["body"]}
     gh.comments = {7: [card]}
     gh.writes.clear()
-    c.post_or_edit("connabyss/bite", 7, nc.REF_MARK + "\nverdict", nc.REF_MARK)
+    teammate = "<!-- night-clerk:pf-teammate -->"
+    c.post_or_edit("connabyss/bite", 7, teammate + "\nexamples", teammate)
     [(method, path, data)] = gh.writes
     assert (method, path) == ("PATCH", "/repos/connabyss/bite/issues/comments/90")
     body = data["body"]
-    assert body.count(nc.CARD) == 1 and nc.MARK in body and "verdict" in body
-    assert body.index(nc.REF_MARK) < body.index(nc.MARK)  # the calls first, the plain-words note last
-    # and reading it back keeps both sections, so editing one never drops the other
-    assert set(nc.card_sections(body)) == {nc.REF_MARK, nc.MARK}
+    assert body.count(nc.CARD) == 1 and "examples" in body
+    # the retired "ledger entry" left from before comes off on that edit (12-11: it stayed above the new card)
+    assert nc.MARK not in body and "ledger entry" not in body
+    assert set(nc.card_sections(body)) == {teammate}
+
+
+def test_a_live_section_survives_another_jobs_edit():
+    teammate = "<!-- night-clerk:pf-teammate -->"
+    gh = FakeGitHub()
+    c = clerk(gh)
+    c.post_or_edit("connabyss/bite", 7, teammate + "\nexamples", teammate)
+    gh.comments = {7: [{"id": 91, "user": CLERK, "updated_at": NEW, "body": gh.writes[0][2]["body"]}]}
+    gh.writes.clear()
+    c.post_or_edit("connabyss/bite", 7, nc.explain_back.MARK + "\nread", nc.explain_back.MARK)
+    body = gh.writes[0][2]["body"]
+    assert body.index(teammate) < body.index(nc.explain_back.MARK)  # card order kept
+    assert set(nc.card_sections(body)) == {teammate, nc.explain_back.MARK}
 
 
 def test_outside_pull_request_note_goes_to_the_ledger_not_the_pull_request():
@@ -1121,10 +1138,11 @@ def test_referee_reads_its_verdict_from_the_card_not_an_old_comment():
 def test_a_new_section_joins_an_older_one_job_comment_instead_of_a_second_comment():
     legacy = {"id": 60, "user": CLERK, "updated_at": NEW, "body": nc.MARK + "\n**Night Clerk** · ledger entry"}
     gh = FakeGitHub(comments={7: [legacy]})
-    clerk(gh).post_or_edit("connabyss/bite", 7, nc.REF_MARK + "\nverdict", nc.REF_MARK)
+    clerk(gh).post_or_edit("connabyss/bite", 7, nc.explain_back.MARK + "\nread", nc.explain_back.MARK)
     [(method, path, data)] = gh.writes
     assert (method, path) == ("PATCH", "/repos/connabyss/bite/issues/comments/60")
-    assert set(nc.card_sections(data["body"])) == {nc.MARK, nc.REF_MARK}
+    # the old one-job comment becomes the card; its retired ledger entry comes off
+    assert set(nc.card_sections(data["body"])) == {nc.explain_back.MARK}
 
 
 def test_a_queued_note_for_an_outside_pull_request_is_not_posted():
@@ -1397,3 +1415,42 @@ def test_explain_back_only_repos_get_a_token_that_can_only_comment_on_pull_reque
     cfg = {**nc.DEFAULTS, "jobs": {"explain_back": True}, "repos": [], "explain_back_repos": ["connabyss/site"]}
     nc.run_repos(cfg, FakeBrain(), state(), NOW, lambda m: None, token_for=token_for)
     assert asked == [("connabyss/site", {"pull_requests": "write", "metadata": "read"})]
+
+
+def test_a_card_with_nothing_left_is_deleted_not_left_blank():
+    # 12-11: clearing the only section edited the card down to its hidden marker, a blank bot comment (connabyss 110)
+    gone = {"id": 77, "user": CLERK, "updated_at": NEW,
+            "body": nc.CARD + "\n" + nc.explain_back.MARK + "\nold read"}
+    gh = FakeGitHub(comments={7: [gone]})
+    clerk(gh).post_or_edit("connabyss/bite", 7, "", nc.explain_back.MARK)
+    assert gh.writes == [("DELETE", "/repos/connabyss/bite/issues/comments/77", None)]
+
+
+def test_a_card_left_holding_only_a_retired_ledger_entry_is_deleted_too():
+    old = {"id": 78, "user": CLERK, "updated_at": NEW, "body": nc.MARK + "\n**Night Clerk** · ledger entry"}
+    gh = FakeGitHub(comments={7: [old]})
+    clerk(gh).post_or_edit("connabyss/bite", 7, "", nc.explain_back.MARK)
+    assert [w[0] for w in gh.writes] == ["DELETE"]
+
+
+def test_clearing_with_no_card_writes_nothing():
+    gh = FakeGitHub(comments={7: []})
+    clerk(gh).post_or_edit("connabyss/bite", 7, "", nc.explain_back.MARK)
+    assert gh.writes == []
+
+
+def test_delete_is_only_for_comments():
+    g = nc.GitHub("t")
+    with pytest.raises(ValueError):
+        g.delete_comment("connabyss/bite", "5/../../pulls/7")
+    assert g.extra_rules == ()
+
+
+def test_clearing_never_points_an_old_note_at_a_deleted_card():
+    # CodeRabbit on bite 423: deleting the card and then marking an older note "moved into the card" points nowhere
+    card = {"id": 80, "user": CLERK, "updated_at": NEW, "body": nc.CARD + "\n" + nc.explain_back.MARK + "\nold read"}
+    legacy = {"id": 81, "user": CLERK, "updated_at": NEW, "body": nc.explain_back.MARK + "\nolder read"}
+    gh = FakeGitHub(comments={7: [card, legacy]})
+    clerk(gh).post_or_edit("connabyss/bite", 7, "", nc.explain_back.MARK)
+    assert gh.writes == [("DELETE", "/repos/connabyss/bite/issues/comments/80", None),
+                         ("DELETE", "/repos/connabyss/bite/issues/comments/81", None)]
