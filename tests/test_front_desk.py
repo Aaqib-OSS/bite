@@ -486,9 +486,9 @@ def test_a_robot_cron_skipped_is_started_here_and_reported_elsewhere():
                                                              "path": ".github/workflows/w.yml", "updated_at": "u1"}]})
     assert Fake(None).overdue(repos, NOW, cache, None)[0] == []
     # 12-12: on the repos connabyss's watchdog restarts, an hourly robot quiet for 3 h 20 min isn't late yet (the
-    # watchdog's turn comes first); quiet past 5 h it is
+    # watchdog's turn comes first), nor at 5 h 10 min (a gap seen live 12-12); quiet past 6 h it is
     site = [{"name": "connabyss.github.io", "full_name": "connabyss/connabyss.github.io"}]
-    for quiet, late in ((200, False), (310, True)):
+    for quiet, late in ((200, False), (310, False), (370, True)):
         Fake.call = lambda self, m, p, b=None, q=quiet: (
             {"workflow_runs": [{"created_at": at(q).strftime("%Y-%m-%dT%H:%M:%SZ")}]} if "/runs?" in p else
             {"workflows": [{"id": 7, "name": "welcome", "state": "active", "path": ".github/workflows/w.yml",

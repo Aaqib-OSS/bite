@@ -262,7 +262,7 @@ OVERDUE_MIN_MINUTES = 180  # under this, GitHub's ordinary cron lateness is no n
 # manager calls one late only once the watchdog had its chance (12-12: hourly site robots rang at 3 h, the very
 # minute the watchdog was due to restart them)
 WATCHDOG_REPOS = {"connabyss/connabyss", "connabyss/connabyss.github.io"}
-WATCHDOG_GRACE_MINUTES = 300
+WATCHDOG_GRACE_MINUTES = 360  # 12-12: the site watchdog's restarts came 3.5 to 5 h 7 min apart
 
 
 def raw_body(body):
