@@ -14,6 +14,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_issue  # noqa: E402  every robot opens its issues through the same door
+
 # tests/ and .github/ hold test helpers and the robots themselves (this one too); evidence/ holds copies of other
 # projects' tests. None of them is code a newcomer should split.
 SKIP = {"tests", ".github", ".venv", "evidence"}
@@ -139,10 +142,10 @@ def scout(repo, root, dry):
            "-f", "description=Good for newcomers")
     except subprocess.CalledProcessError:
         pass  # it exists
-    issue = gh(f"repos/{repo}/issues", data={"title": title(path, node, length), "labels": [LABEL],
-                                            "body": issue_body(path, node, length, repo)})
+    issue = file_issue.open_issue(repo, title(path, node, length), issue_body(path, node, length, repo), [LABEL],
+                                  "contributor", *file_issue.via(gh))
     if issue is None:
-        raise RuntimeError("GitHub API did not return the created issue.")
+        return "held", None  # file_issue printed why (same title open, or the starter limit)
     return "new", issue["number"]
 
 
@@ -163,6 +166,7 @@ def main(argv):
     repo = os.environ["GITHUB_REPOSITORY"]
     what, n = scout(repo, Path(__file__).resolve().parent.parent, "--dry-run" in argv)
     print({"none": "no functions found", "open": f"already open: #{n}", "closed": f"closed recently, skipped: #{n}", "dry": "dry run, nothing filed",
+           "held": "not filed this run (see the line above)",
            "new": f"filed #{n}"}[what])
     return 0
 

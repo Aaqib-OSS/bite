@@ -40,6 +40,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_issue  # noqa: E402  every robot opens its issues through the same door
+
 BRANCH = "docs-keeper/fixes"
 PR_MARK = "<!-- docs-keeper-pr {} -->"
 ISSUE_MARK = "<!-- docs-keeper-report {} -->"
@@ -710,10 +713,10 @@ def publish_issue(repo, sha, owner, report):
             gh(f"repos/{repo}/issues/{open_issue['number']}", "-X", "PATCH",
                data={"state": "closed", "body": unmark(now.get("body"))})
         return
-    body = (f"{ISSUE_MARK.format(tag)}\nThe Docs Keeper found these doc lines that don't match the code on "
+    body = file_issue.stamp(f"{ISSUE_MARK.format(tag)}\nThe Docs Keeper found these doc lines that don't match the code on "
             f"`{sha[:7]}` and can't fix them safely by itself. Each needs a person (or an agent) to pick the right "
             f"words. This issue is rewritten on every run and closes itself when the list is empty.\n\n"
-            f"{report_md(report, repo, sha)}")
+            f"{report_md(report, repo, sha)}", "maintainer")
     if open_issue:
         if ISSUE_MARK.format(tag) not in (open_issue.get("body") or ""):
             gh(f"repos/{repo}/issues/{open_issue['number']}", "-X", "PATCH", data={"body": body})
@@ -725,8 +728,8 @@ def publish_issue(repo, sha, owner, report):
         gh(f"repos/{repo}/labels", data={"name": LABEL, "color": "c5def5", "description": "Docs that don't match"})
     except RuntimeError:
         pass  # it exists
-    gh(f"repos/{repo}/issues", data={"title": "Docs Keeper: doc lines that don't match the code", "body": body,
-                                     "labels": [LABEL], "assignees": [owner]})
+    file_issue.open_issue(repo, "Docs Keeper: doc lines that don't match the code", body, [LABEL], "maintainer",
+                          *file_issue.via(gh), assignees=[owner])
 
 
 def translation_body(item: dict, repo: str, sha: str) -> str:
@@ -734,7 +737,7 @@ def translation_body(item: dict, repo: str, sha: str) -> str:
     n = len(item["sections"])
     listed = "\n".join(f"- {s}" for s in item["sections"])
     tag = hashlib.sha1("|".join(item["sections"]).encode("utf-8")).hexdigest()[:12]
-    return (f"{I18N_MARK.format(item['code'], tag)}\n"
+    return file_issue.stamp((f"{I18N_MARK.format(item['code'], tag)}\n"
             f"The English README changed since the {lang} translation was last brought up to date, so "
             f"[{item['file']}](https://github.com/{repo}/blob/main/{item['file']}) is behind in "
             f"{n} section{'s' if n != 1 else ''}:\n\n{listed}\n\n"
@@ -747,7 +750,7 @@ def translation_body(item: dict, repo: str, sha: str) -> str:
             f"`<!-- en-readme: {sha} -->`.\n"
             f"4. Open a pull request. The tests check the code blocks and links.\n\n"
             f"The Docs Keeper keeps this issue up to date and closes it once the translation names the newest "
-            f"English commit.")
+            f"English commit."), "contributor")
 
 
 def publish_translations(repo: str, sha: str, items: list[dict] | None, root: Path | None = None):
@@ -798,10 +801,10 @@ def publish_translations(repo: str, sha: str, items: list[dict] | None, root: Pa
         except RuntimeError:
             pass  # it exists
         n = len(it["sections"])
-        gh(f"repos/{repo}/issues", data={
-            "title": f"Update the {LANGS.get(code, code)} README: {n} section{'s' if n != 1 else ''} changed",
-            "body": body, "labels": [I18N_LABEL, "good first issue"]})
-        new += 1
+        if file_issue.open_issue(
+                repo, f"Update the {LANGS.get(code, code)} README: {n} section{'s' if n != 1 else ''} changed",
+                body, [I18N_LABEL, "good first issue"], "contributor", *file_issue.via(gh)):
+            new += 1
 
 
 def main(argv=None):

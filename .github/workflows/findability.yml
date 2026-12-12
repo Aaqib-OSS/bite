@@ -92,6 +92,7 @@ jobs:
             exit 0
           fi
           { echo "$marker"
+            echo "**Who this is for:** the maintainer. A robot found this and can't fix it by itself."; echo
             echo "A stranger landing on the README no longer sees the payoff on the first screen (1280x800)."
             echo
             echo '```'; printf '%s\n' "$LOG"; echo '```'

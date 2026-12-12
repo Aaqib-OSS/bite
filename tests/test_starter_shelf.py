@@ -300,3 +300,22 @@ def test_the_off_switch_made_during_a_run_stops_the_create(tmp_path, monkeypatch
     c, _ = clerk(tmp_path, [], [PERFECT])
     c.shelf_all(ss.TRAWL, clone_for=clone)
     assert c.gh.writes == []
+
+
+def test_shelf_waits_when_two_robot_starters_are_already_untaken(tmp_path):
+    # the rule every robot shares (.github/file_issue.py): at most 2 robot starter issues waiting per repo
+    robot = {"user": {"login": "night-clerk-bite[bot]", "type": "Bot"}}
+    c, _ = clerk(tmp_path, [{**starter(1), **robot}, {**starter(2), **robot}], [PERFECT])
+    c.shelf_all(ss.TRAWL, clone_for=lambda r: repo(tmp_path))
+    assert c.gh.writes == []
+    c, _ = clerk(tmp_path, [{**starter(1), **robot}, starter(2)], [PERFECT])  # a person's starter doesn't count
+    c.shelf_all(ss.TRAWL, clone_for=lambda r: repo(tmp_path))
+    (path, data), = c.gh.writes
+    assert "**Who this is for:**" in data["body"]
+
+
+def test_a_pc_copy_without_file_issue_keeps_running_and_only_the_shelf_waits(tmp_path, monkeypatch):
+    monkeypatch.setattr(nc, "file_issue", None)
+    c, logs = clerk(tmp_path, [starter(1)], [PERFECT])
+    c.shelf_all(ss.TRAWL, clone_for=lambda r: repo(tmp_path))
+    assert c.gh.writes == [] and any("file_issue.py" in line for line in logs)

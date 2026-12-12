@@ -34,7 +34,13 @@ jobs:
     permissions:
       issues: write
       actions: read   # to read the failed run's log
+      contents: read  # to read file_issue.py, the one door every robot opens its issues through
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: .github/file_issue.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: File a starter issue, unless one already covers it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,8 +79,6 @@ jobs:
             --jq 'if .incomplete_results then "incomplete" else (.total_count | tostring) end')"
           if [ "$named" = "incomplete" ]; then echo "search for $BASE came back incomplete: not filing"; exit 1; fi
           if [ "$named" != "0" ]; then echo "an open issue or pull request already names $BASE"; exit 0; fi
-          open="$(gh issue list --repo "$REPO" --label machine-room --state open --limit 50 --json number --jq length)"
-          if [ "$open" -ge 2 ]; then echo "2 Machine Room issues are already open: not filing another"; exit 0; fi
 
           # A robot refused by GitHub (token, permission or secret) needs the owner's settings, not a stranger's
           # pull request, so it never becomes a starter issue. Its own report or the Machine Room board covers it.
@@ -108,5 +112,6 @@ jobs:
             echo "<sub>Filed by the Machine Room, a script with no AI in it. It files at most one issue per broken robot.</sub>"
             echo "<!-- $MARK -->"
           } > body.md
-          gh issue create --repo "$REPO" --title "Fix the $NAME robot ($BASE fails)" --body-file body.md \
-            --label machine-room --label "good first issue"
+          # file_issue.py holds it back when 2 robot starter issues are already open and untaken (any robot's)
+          python3 .github/file_issue.py --repo "$REPO" --title "Fix the $NAME robot ($BASE fails)" --who contributor \
+            --body-file body.md --label machine-room --label "good first issue"

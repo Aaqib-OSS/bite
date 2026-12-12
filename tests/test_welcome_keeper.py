@@ -166,15 +166,17 @@ def test_the_first_report_makes_its_label_then_the_issue():
         calls.append((args, data))
         if args[0].endswith("/labels"):
             raise wk.subprocess.CalledProcessError(1, "gh", stderr="already_exists")
-        return {}
+        return {"number": 1} if data is not None else []
     with _Swap(gh=fake_gh, pages=lambda path, limit=10: []):
         wk.report("x/y", ["Discussion 1: https://x.io/gone (it answers 404)"], dry=False)
+    calls[:] = [c for c in calls if "state=open" not in c[0][0]]   # the shared door reads the open issues first
     paths = [a[0] for a, _ in calls]
     assert paths == ["repos/x/y/labels", "repos/x/y/issues"]          # label first; "already there" is fine
     assert calls[1][1]["labels"] == ["welcome-keeper"] and "assignees" not in calls[1][1]  # robots fix it, no ping
     assert calls[1][1]["title"] == wk.REPORT_TITLE and "stale link" not in wk.REPORT_TITLE
     assert "a post it wouldn't show" in calls[1][1]["body"]  # a post the keeper couldn't touch still shows old links
     assert ".github/workflows/welcome-keeper.yml" in calls[1][1]["body"]  # so the Machine Room sees it's covered
+    assert "**Who this is for:** the maintainer." in calls[1][1]["body"]  # opened through .github/file_issue.py
     calls.clear()
     with _Swap(gh=fake_gh, pages=lambda path, limit=10: []):
         wk.report("x/y", [], dry=False, unsure=True)

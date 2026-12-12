@@ -25,6 +25,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_issue  # noqa: E402  every robot opens its issues through the same door
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = json.loads((ROOT / ".github" / "seats.json").read_text(encoding="utf-8"))
 OWNER = "connabyss"
@@ -274,9 +277,10 @@ def smoke_issue(argv):
                "-f", f"description={desc}")
         except subprocess.CalledProcessError:
             pass  # it exists
-    issue = gh(f"repos/{repo}/issues", data={"title": f"README quick start breaks on {names}", "body": body,
-                                             "labels": ["readme-smoke", STARTER]})
-    print("filed", issue["html_url"])
+    issue = file_issue.open_issue(repo, f"README quick start breaks on {names}", body, ["readme-smoke", STARTER],
+                                  "contributor", *file_issue.via(gh))
+    if issue:
+        print("filed", issue["html_url"])
     return 0
 
 

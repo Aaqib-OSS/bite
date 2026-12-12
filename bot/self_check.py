@@ -27,6 +27,8 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from open_pr import api  # noqa: E402  the same small `gh api` wrapper the Action's open-pr step uses
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github"))
+import file_issue  # noqa: E402  every robot's issue says who it's for
 
 REPORT = Path("bite_proof/FREE_REPORT.md")
 TESTS = Path("bite_proof/missing_tests")
@@ -135,7 +137,7 @@ def main() -> int:
                 + "\n".join(MARK.format(sha) for sha, _ in new) + "\n")
         issue = api("POST", f"repos/{repo}/issues", {
             "title": f"Bite found {'a change' if one else f'{len(new)} changes'} in Bite that no test noticed",
-            "body": body})["number"]
+            "body": file_issue.stamp(body, "maintainer")})["number"]
         print(f"Bite opened issue #{issue}.")
         closes.append(issue)
     if not files:

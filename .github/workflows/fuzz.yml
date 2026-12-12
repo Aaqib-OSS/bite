@@ -120,7 +120,8 @@ jobs:
           done
           if [ -n "$open" ] && [ "$open" != "0" ]; then
             echo "a fuzz issue is already open: not opening another"; exit 0; fi
-          { echo "The weekly crash hunt found an input that makes Bite raise. Run: $RUN"; echo
+          { echo "**Who this is for:** the maintainer. A robot found this and can't fix it by itself."; echo
+            echo "The weekly crash hunt found an input that makes Bite raise. Run: $RUN"; echo
             echo "Fix it, then add the input to tests/test_fuzz_finds.py so it stays fixed."; echo
             echo '~~~text'; cat crash.txt; echo '~~~'; } > body.md
           gh issue create --repo "$REPO" --label fuzz --title "fuzz: the crash hunt found an input that makes Bite raise" --body-file body.md

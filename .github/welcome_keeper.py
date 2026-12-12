@@ -27,6 +27,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_issue  # noqa: E402  every robot opens its issues through the same door
+
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "welcome" / "config.json"
 REPORT_MARK = "<!-- welcome-keeper-report -->"
@@ -476,6 +479,7 @@ def report(repo: str, problems: list[str], dry: bool, unsure: bool = False):
             + "\n".join(f"- {p}" for p in problems)
             + "\n\nThe robot is `.github/workflows/welcome-keeper.yml`; templates live in `.github/welcome/`. This issue "
               "closes itself once a run posts everything with every link checked.")
+    body = file_issue.stamp(body, "maintainer")
     if dry:
         print("\nREPORT:\n" + body)
         return
@@ -488,9 +492,8 @@ def report(repo: str, problems: list[str], dry: bool, unsure: bool = False):
                 "description": "Welcome Keeper found something in a pinned Discussion to fix"})
         except subprocess.CalledProcessError:
             pass  # already there
-        gh(f"repos/{repo}/issues", "-X", "POST",
-           data={"title": REPORT_TITLE, "body": body,
-                 "labels": [REPORT_LABEL]})  # no assignee: the robots fix these, CH shouldn't get a ping
+        # no assignee: the robots fix these, CH shouldn't get a ping
+        file_issue.open_issue(repo, REPORT_TITLE, body, [REPORT_LABEL], "maintainer", *file_issue.via(gh))
 
 
 def main(argv=None) -> int:
