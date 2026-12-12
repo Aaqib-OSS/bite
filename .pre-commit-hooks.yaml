@@ -1,0 +1,6 @@
+- id: bite-live
+  name: Bite (would a test notice this change?)
+  entry: bite live
+  language: python
+  pass_filenames: false
+  always_run: true

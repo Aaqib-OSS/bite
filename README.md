@@ -134,6 +134,8 @@ it stays out of reach: [tests/test_no_peeking.py](https://github.com/connabyss/b
 | Write the missing test (your own key) | `bite --write-tests` | [Write tests](https://github.com/connabyss/bite/blob/main/docs/pull-requests.md#have-bite-write-the-missing-test-opt-in-your-own-key) |
 | Score, badge, JSON for scripts | `bite --json` | [Score and results](https://github.com/connabyss/bite/blob/main/docs/score-and-results.md) |
 | Speed up a slow check | `bite --free --jobs 4` (not with pytest `-n auto`: it's slower) | [When a check is slow](https://github.com/connabyss/bite/blob/main/docs/install.md#when-a-check-is-slow) |
+| Run Bite before each commit | Add the `bite-live` pre-commit hook | [Pre-commit setup](https://github.com/connabyss/bite/blob/main/docs/pre-commit.md) |
+
 
 **The pull request check.** Add this as `.github/workflows/bite.yml`. It runs the free check on each pull
 request's commits and fails when a change can be taken back out and your tests still pass. No key, no cost.
