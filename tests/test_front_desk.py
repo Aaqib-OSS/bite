@@ -474,7 +474,10 @@ def test_a_robot_cron_skipped_is_started_here_and_reported_elsewhere():
 
     repos = [{"name": "bite", "full_name": "connabyss/bite"}, {"name": "trawl", "full_name": "connabyss/trawl"}]
     nudged = []
-    rows, fixed, cache = Fake(None).overdue(repos, NOW, {}, lambda repo, wid, branch: nudged.append(repo) or (branch == "main" and repo == fd.HOME))
+    desk = Fake(None)
+    rows, fixed, cache = desk.overdue(repos, NOW, {}, lambda repo, wid, branch: nudged.append(repo) or (branch == "main" and repo == fd.HOME))
+    # the one restarted here is running again, so only the one nobody could start shows as late on the office desk
+    assert desk.late == {("connabyss/trawl", ".github/workflows/w.yml")}
     assert nudged == ["connabyss/bite", "connabyss/trawl"]
     assert [f[0] for f in fixed] == ["bite welcome"] and "started a run itself" in fixed[0][2]
     assert len(rows) == 1 and rows[0][0] == "trawl welcome" and "last ran 6 h 40 min ago" in rows[0][2]

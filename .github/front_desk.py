@@ -1017,7 +1017,6 @@ class Desk(cd.GitHub):
                 # a new robot hasn't missed anything yet: "never run" counts only once it's had its turn
                 if since is None and wf.get("created_at") and minutes(now, parse(wf["created_at"])) <= wait:
                     continue
-                self.late.add((repo, wf.get("path")))
                 said = "has never run" if since is None else f"last ran {age(since)} ago"
                 what = f"the \"{wf.get('name')}\" robot {said}; its schedule says every {age(gap)}"
                 # only robots due at least daily: a weekly one (CodeQL, scorecard) is reported, since a hand start
@@ -1028,6 +1027,9 @@ class Desk(cd.GitHub):
                     fixed.append((f"{r['name']} {wf.get('name')}", wf.get("html_url") or "",
                                   what + ", so it started a run itself"))
                     continue
+                # only a robot nobody could restart is late on its desk: one restarted here is already running again
+                # (12-12: the Greeter showed an alarm for an hour after both of its restarts had worked)
+                self.late.add((repo, wf.get("path")))
                 rows.append((f"{r['name']} {wf.get('name')}", wf.get("html_url") or f"https://github.com/{repo}/actions",
                              what + ". Owner: check-in (start it, or fix its schedule)"))
         return rows, fixed, cache
