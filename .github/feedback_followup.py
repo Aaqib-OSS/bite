@@ -5,7 +5,7 @@
 - Seven days after the issue opens, it posts ONE reminder that pings only the people from the issue's
   "Who I'm asking" list who haven't written yet. Then it stays quiet for good.
 
-Runs from .github/workflows/feedback-followup.yml on open issues labeled "feedback". Set the repository variable
+Runs from the Greeter (.github/workflows/welcome.yml) on open issues labeled "feedback". Set the repository variable
 FEEDBACK_OFF to true to stop it.
 Local dry run: GITHUB_REPOSITORY=connabyss/<repo> python .github/feedback_followup.py --dry-run
 (FEEDBACK_NOW=2026-12-20T00:00:00Z pretends it is a later date.)

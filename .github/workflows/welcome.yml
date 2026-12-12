@@ -1,7 +1,20 @@
-name: welcome
+name: Greeter
 
-# Says hi to people the first time they open an issue or pull request here, and thanks them when their pull
-# request is merged. It only posts comments: it never checks out or runs anyone's code.
+# The one robot that talks to people who come to this repo (12-11 structure audit: five robots became this one).
+# Plain code with fixed text, no AI. Its jobs:
+#  - hello and thanks: says hi the first time someone opens an issue or pull request, and thanks them when their
+#    pull request is merged;
+#  - PR desk: one friendly note on a pull request whose title or "How you checked it" needs a fix, and marks a
+#    starter issue "Taken" while a pull request fixes it (.github/pr_desk.py);
+#  - first-reply clock: after 12 hours of silence on a stranger's issue or pull request, one holding reply that
+#    says what happens next; and 7 days after someone's first merge, one offer of a second issue (.github/seats.py);
+#  - stale claims: a nudge 7 days after someone claims a starter issue with no pull request, and the issue goes
+#    back to everyone after 10 (.github/stale_claims.py);
+#  - feedback follow-up: an eyes reaction on every new report on the pinned feedback issue, and one reminder
+#    after 7 days (.github/feedback_followup.py).
+# The hello and thanks jobs never check out anything; the others check out only main's own copy of this repo
+# (never a pull request's code) and keep their own off switches (PR_DESK_OFF, SEATS_OFF, STARTER_SHELF_OFF,
+# FEEDBACK_OFF).
 #
 # Pull requests are handled by a sweep instead of pull_request_target. GitHub blocks
 # pull_request_target on public repos by default from December 2, 2026, and a sweep needs no exception to
@@ -23,7 +36,16 @@ on:
     branches-ignore: ["claude/**", "dependabot/**"]
   schedule:
     - cron: "17 * * * *"  # every hour, at minute 17
+    - cron: "41 * * * *"  # every hour, at minute 41: PR desk backstop and feedback follow-up
+    - cron: "17 */3 * * *"  # every 3 hours: the first-reply clock and the next-issue nudge
+    - cron: "23 15 * * *"  # once a day: stale claims
   workflow_dispatch:
+    inputs:
+      job:
+        description: "Which job to run by hand (pick all to run every one)"
+        type: choice
+        default: hello-and-thanks
+        options: [all, hello-and-thanks, pr-desk, seats, stale-claims, feedback-followup]
 
 permissions: {}
 
@@ -81,7 +103,7 @@ jobs:
           gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$(printf '%s\n' "$body" | sed 's/^          //')" --silent
 
   pull-requests:
-    if: github.event_name != 'issues' && github.repository == 'connabyss/bite'
+    if: github.event_name != 'issues' && github.repository == 'connabyss/bite' && (github.event_name != 'schedule' || github.event.schedule == '17 * * * *') && (github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'hello-and-thanks')
     # one check at a time, so a hand-started run and the hourly one can't both post the same comment
     concurrency:
       group: welcome-pull-requests
@@ -341,3 +363,84 @@ jobs:
                   done += 1
               print(f"{done} thank-you(s) fixed")
           PY
+
+  pr-desk:
+    if: github.repository_owner == 'connabyss' && (github.event_name != 'issues' && (github.event_name != 'schedule' || github.event.schedule == '41 * * * *')) && (github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'pr-desk') && vars.PR_DESK_OFF != 'true'
+    concurrency:
+      group: pr-desk
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # the claim notes on starter issues, and assigning the person fixing one
+      pull-requests: write  # the one friendly note on a pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR_DESK_OFF: ${{ vars.PR_DESK_OFF }}
+        run: python3 .github/pr_desk.py
+
+  feedback-followup:
+    if: github.repository_owner == 'connabyss' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '41 * * * *') && (github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'feedback-followup') && vars.FEEDBACK_OFF != 'true'
+    concurrency:
+      group: feedback-followup
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # to react and post the one reminder
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FEEDBACK_OFF: ${{ vars.FEEDBACK_OFF }}
+        run: python3 .github/feedback_followup.py
+
+  seats:
+    if: github.repository_owner == 'connabyss' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '17 */3 * * *') && (github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'seats') && vars.SEATS_OFF != 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write         # the holding reply on an issue
+      pull-requests: write  # the nudge and the holding reply on a pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: First-response clock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEATS_OFF: ${{ vars.SEATS_OFF }}
+        run: python3 .github/seats.py clock > "$RUNNER_TEMP/clock.json"
+      - name: Next-issue nudge
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEATS_OFF: ${{ vars.SEATS_OFF }}
+        run: python3 .github/seats.py nudge
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: first-response-clock
+          path: ${{ runner.temp }}/clock.json
+          retention-days: 7
+
+  stale-claims:
+    if: github.repository_owner == 'connabyss' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '23 15 * * *') && (github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'stale-claims') && vars.STARTER_SHELF_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # to comment and unassign
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          STARTER_SHELF_OFF: ${{ vars.STARTER_SHELF_OFF }}
+        run: python3 .github/stale_claims.py

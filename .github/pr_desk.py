@@ -1,4 +1,4 @@
-"""PR desk: the friendly front of every pull request. Runs from .github/workflows/pr-desk.yml as a sweep over
+"""PR desk: the friendly front of every pull request. Runs from the Greeter (.github/workflows/welcome.yml) as a sweep over
 the open pull requests (no pull_request_target: GitHub blocks it on public repos). Fixed text, no AI, standard
 library plus the `gh` CLI. It never fails a pull request and never blocks a merge.
 

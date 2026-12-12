@@ -380,9 +380,10 @@ def test_the_real_github_calls_read_the_right_places():
 
 
 def test_the_workflow_never_runs_pull_request_code():
-    flow = (ROOT / ".github" / "workflows" / "pr-desk.yml").read_text(encoding="utf-8")
+    flow = (ROOT / ".github" / "workflows" / "welcome.yml").read_text(encoding="utf-8")  # the Greeter runs it
     assert "pull_request_target" not in flow.split("\non:", 1)[1].split("\njobs:", 1)[0]
-    assert "ref:" not in flow and "persist-credentials: false" in flow
+    job = flow.split("\n  pr-desk:\n", 1)[1].split("\n\n  ", 1)[0]
+    assert "ref:" not in job and "persist-credentials: false" in job and "pr_desk.py" in job
 
 
 if __name__ == "__main__":

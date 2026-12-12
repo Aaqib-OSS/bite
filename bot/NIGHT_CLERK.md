@@ -144,7 +144,7 @@ printed what was meant and the 6th (divide by zero) has no known intent. The 3 t
 Questions: 3 of 4 answered, all right, and it stayed quiet on the off-topic one. Before building it, a head-to-head
 on 32 tasks: gpt-oss-20b with the docs got 23-24, 27 with one retry; Qwen2.5-Coder-7B with the docs got 14.
 
-Stale claims are not Night Clerk's job: `.github/workflows/stale-claims.yml` in each repo nudges a claim after
+Stale claims are not Night Clerk's job: the stale-claims job in each repo's Greeter (`.github/workflows/welcome.yml`) nudges a claim after
 7 days with no pull request and frees it after 10, with fixed text and no AI. Set the repository variable
 `STARTER_SHELF_OFF` to `true` to stop it.
 

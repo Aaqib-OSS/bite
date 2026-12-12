@@ -1,6 +1,6 @@
 """Stale claims on starter issues: a friendly nudge after 7 days with no pull request, and the issue goes back to
 everyone after 10. No AI involved: it only reads issue events and posts fixed text. Runs from
-.github/workflows/stale-claims.yml. Set the repository variable STARTER_SHELF_OFF to true to stop it.
+the Greeter (.github/workflows/welcome.yml). Set the repository variable STARTER_SHELF_OFF to true to stop it.
 
 Local dry run: GITHUB_REPOSITORY=connabyss/<repo> python .github/stale_claims.py --dry-run
 (STALE_NOW=2026-12-20T00:00:00Z pretends it is a later date.)
@@ -15,7 +15,7 @@ import sys
 NUDGE_DAYS = 7
 FREE_DAYS = 10
 LABEL = "good first issue"
-FOOTER = "\n\n<sub>This note is automatic, from the stale-claims workflow.</sub>"
+FOOTER = "\n\n<sub>This note is automatic, from the greeter robot.</sub>"
 BOT = "github-actions[bot]"  # who posts as the workflow's GITHUB_TOKEN; only its nudges count
 
 

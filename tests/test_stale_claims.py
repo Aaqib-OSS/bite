@@ -147,3 +147,8 @@ if __name__ == "__main__":
             for obj, attr, old in reversed(mp.undo):
                 setattr(obj, attr, old)
             print("ok", name)
+
+
+def test_the_footer_names_the_robot_a_stranger_can_find():
+    # 12-11: the stale-claims workflow became the Greeter, so the old name would point at nothing
+    assert "stale-claims workflow" not in sc.FOOTER and "greeter" in sc.FOOTER

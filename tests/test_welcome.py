@@ -27,7 +27,35 @@ def test_it_never_runs_code_and_no_longer_needs_pull_request_target():
     # workflow_run: a pull request's codeql run starting wakes the sweep, so the hello lands before any review
     assert "  workflow_run:\n    workflows: [codeql]" in TRIGGERS and "    types: [requested]\n" in TRIGGERS
     assert "  push:\n    branches: [main]" in TRIGGERS
-    assert "actions/checkout" not in FLOW and "uses:" not in FLOW
+    # the hello and thanks jobs never check anything out; the Greeter's other jobs check out only main's own copy
+    hello = FLOW.split("\n  pr-desk:\n", 1)[0]
+    assert "actions/checkout" not in hello and "uses:" not in hello
+    assert "ref:" not in FLOW and FLOW.count("actions/checkout@") == FLOW.count("persist-credentials: false")
+
+
+def test_the_greeter_runs_every_job_it_took_over_on_its_own_schedule():
+    # 12-11 structure audit: welcome, pr-desk, seats, stale-claims and feedback-followup became one robot. A job
+    # gated on a cron that isn't in the on: block would never run again, so each gate must name a real one.
+    import re
+    crons = set(re.findall(r'- cron: "([^"]+)"', TRIGGERS))
+    jobs = dict(re.findall(r"\n  ([\w-]+):\n    if: ([^\n]+)", FLOW))
+    assert set(jobs) == {"first-issue", "pull-requests", "pr-desk", "feedback-followup", "seats", "stale-claims"}
+    for name, gate in jobs.items():
+        named = set(re.findall(r"github\.event\.schedule == '([^']+)'", gate))
+        assert named <= crons, name
+        if name not in ("first-issue", "pr-desk"):
+            assert named, name  # a scheduled job names its slot
+        if name != "first-issue":  # a hand start can pick one job, so recovering one never runs the others
+            assert "inputs.job == 'all'" in gate and re.search(r"inputs\.job == '(?!all')[\w-]+'", gate), name
+    assert "vars.SEATS_OFF != 'all'" in jobs["seats"]  # off means no clock read and no report either
+    # each off switch also stops its job before a runner starts, as when it had its own workflow file
+    for job, var in (("pr-desk", "PR_DESK_OFF"), ("feedback-followup", "FEEDBACK_OFF"), ("stale-claims", "STARTER_SHELF_OFF")):
+        assert f"vars.{var} != 'true'" in jobs[job], job
+    # a hand start with no pick runs only the hello-and-thanks sweep, as welcome.yml did before it took the others over
+    assert re.search(r"job:\n(?:        [^\n]*\n)*?        default: hello-and-thanks\n", FLOW)
+    flows = FLOW_PATH.parent
+    assert not [f for f in ("pr-desk.yml", "seats.yml", "stale-claims.yml", "feedback-followup.yml")
+                if (flows / f).exists()]
 
 
 def test_our_own_pull_requests_do_not_wake_the_sweep():
