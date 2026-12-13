@@ -63,6 +63,11 @@ env:
   REGULAR_AT: "3"
   # Files that never ship in a release (a grep -E pattern): a merge that only touches these gets no release line.
   NOT_SHIPPED: '^(\.github/|tests/|\.coderabbit\.yaml$)'
+  # CH 12-13: every line of the thank-you is checked before it is said. Docs and pages are live the moment they
+  # merge, so they never "go out in the next release"; nor does a release, version bump or revert PR itself.
+  LIVE_NOW: '(^docs/|^playground/|^site/|\.md$)'
+  NOT_A_CHANGE: '^(revert|release|bump)([^a-z]|$)|^[a-z]+\(release\)|^[a-z]+(\([^)]*\))?!?: *(release|bump)([^a-z]|$)|bump (the )?version'
+  ART_REPO: connabyss/connabyss  # its art branch holds art.json: a merge's gift shows there once it is painted
   PLAYGROUND: ""  # changed files that show up in the playground (a grep -E pattern, empty: none)
   AUTO: "<sub>This hello is automatic.</sub>"
   # One optional question for first-timers. Answers that say how they got here are collected by the daily
@@ -173,6 +178,45 @@ jobs:
             n=$((before + 1))
             total=$(gh api -X GET search/issues -f q="user:$OWNER_LOGIN author:$author is:pull-request is:merged merged:<$merged" --jq .total_count) || return
             total=$((total + 1))
+            # a merge a later revert undid doesn't count, here or across the repos (CH 12-13). Only merges this count
+            # already holds (before this one), every page of them, and each revert tied to the one PR it names (only that
+            # line of its body is kept, so a thousand reverts still fit in one environment variable)
+            local mine reverts gone=0 here_gone=0
+            every_page() {  # all results of a search, up to the 1,000 it serves
+              local p=1 out
+              while [ "$p" -le 10 ]; do
+                out=$(gh api -X GET search/issues -f q="$1" -f per_page=100 -f page="$p" --jq "$2") || return 1
+                [ -n "$out" ] && printf '%s\n' "$out"
+                [ "$(grep -c . <<<"$out")" -lt 100 ] && return 0
+                p=$((p + 1))
+              done
+            }
+            mine=$(every_page "user:$OWNER_LOGIN author:$author is:pull-request is:merged merged:<$merged" '.items[] | [.repository_url, (.number | tostring), .title] | @tsv') || return
+            reverts=$(every_page "user:$OWNER_LOGIN is:pull-request is:merged in:title Revert" '.items[] | [.repository_url, .title, ([(.body // "") | scan("Reverts [\\w.-]+/[\\w.-]+#[0-9]+")] | first // "")] | @tsv') || return
+            read -r gone here_gone < <(MINE="$mine" REVERTS="$reverts" HERE="$REPO" python3 -c '
+          import os, re
+          def rows(name, n):
+              for line in os.environ[name].splitlines():
+                  parts = line.split("\t")
+                  if len(parts) >= n:
+                      yield [p.strip() for p in parts[:n]]
+          bare = lambda t: re.sub(r"\s*\(#\d+\)$", "", t.strip())
+          mine = list(rows("MINE", 3))
+          gone = set()
+          for repo, title, body in rows("REVERTS", 3):
+              m = re.search(r"\bReverts ([\w.-]+/[\w.-]+)#(\d+)\b", body)
+              if m:  # the revert button names the PR it undoes
+                  hit = [(r, n) for r, n, t in mine if r.endswith("/repos/" + m.group(1)) and n == m.group(2)]
+              else:  # a hand-made revert: only when its title points at exactly one of theirs
+                  t = re.match(r"Revert \"(.*)\"", bare(title))
+                  hit = [(r, n) for r, n, x in mine if t and r == repo and bare(x) == bare(t.group(1))]
+                  hit = hit if len(hit) == 1 else []
+              gone.update(hit)
+          print(len(gone), sum(r.endswith("/repos/" + os.environ["HERE"]) for r, n in gone))
+          ' 2>/dev/null) || true
+            total=$((total - ${gone:-0})); n=$((n - ${here_gone:-0}))
+            if [ "$total" -lt 1 ]; then total=1; fi
+            if [ "$n" -lt 1 ]; then n=1; fi
             # everything else they've done in the owner's repos (issues and PRs opened, other people's issues answered),
             # to tell a stranger from a regular
             around=$(gh api -X GET search/issues -f q="user:$OWNER_LOGIN author:$author is:issue" --jq .total_count) || return
@@ -186,36 +230,88 @@ jobs:
             elif [ "$total" -eq 1 ]; then headline="Merged, your first one. Clean work."
             else headline="Merged, your $total$suf across these repos."
             fi
-            text="$headline Thanks @$author."
+            # co-authors get thanked too: other people's commits and their Co-authored-by lines (never bots or the owner)
+            local who
+            who=$(gh api --paginate "repos/$REPO/pulls/$number/commits?per_page=100" --jq '.[] | {a: (.author.login // ""), m: .commit.message} | @json' 2>/dev/null \
+              | AUTHOR="$author" OWNER="$OWNER_LOGIN" python3 -c '
+          import json, os, re, sys
+          skip = {os.environ["AUTHOR"].lower(), os.environ["OWNER"].lower(), "web-flow", "claude", "dependabot", "github-actions"}
+          seen = []
+          def add(name):
+              if re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", name or "") and name.lower() not in skip and name.lower() not in [x.lower() for x in seen]:
+                  seen.append(name)
+          for line in sys.stdin:
+              try:
+                  c = json.loads(line)
+              except ValueError:
+                  continue
+              add(c.get("a", ""))  # the commit author GitHub itself matched to an account
+              for m in re.finditer(r"(?im)^co-authored-by:[^<\n]*<(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com>\s*$", c.get("m", "")):
+                  add(m.group(1))  # a trailer GitHub also credits, by the no-reply address only
+          more = len(seen) - 5
+          names = ["@" + os.environ["AUTHOR"]] + ["@" + x for x in seen[:5]] + (["%d more" % more] if more > 0 else [])
+          print(names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1])
+          ' 2>/dev/null) || who=""
+            text="$headline Thanks ${who:-@$author}."
             if [ -n "$said" ]; then text="$text
 
           $said"; fi
-            more="${closes:+Closes #${closes// /, #}.}$try"
+            # only issues that really closed: a PR that names an issue may fix only part of it (CH 12-13)
+            local shut="" i
+            for i in $closes; do
+              if [ "$(gh api "repos/$REPO/issues/$i" --jq .state 2>/dev/null)" = closed ]; then shut="$shut $i"; fi
+            done
+            shut="${shut# }"
+            more="${shut:+Closes #${shut// /, #}.}$try"
             # only when something that ships changed: a robot or test-only merge isn't in a release (CH 12-13, bite 462)
             # Every path counts here, removed ones too: deleting shipped code ships, and a PR that only deletes a robot
             # doesn't. No paths read means no promise.
             if [ -n "$RELEASE_NOTE" ]; then
               local paths
               paths=$(gh api --paginate "repos/$REPO/pulls/$number/files?per_page=100" --jq '.[].filename') || return
-              if [ -n "$paths" ] && grep -qvE "${NOT_SHIPPED:-^(\.github/|tests/)}" <<<"$paths"; then more="$more $RELEASE_NOTE"; fi
+              # what ships: something outside NOT_SHIPPED and LIVE_NOW (docs and pages are live already), in a PR
+              # that is a change, not the release itself, a version bump or a revert, and that the notes will list
+              local ships labels
+              ships=$(grep -vE "${NOT_SHIPPED:-^(\.github/|tests/)}" <<<"$paths" | grep -vE "${LIVE_NOW:-(^docs/|\.md$)}" || true)
+              if grep -qx 'pyproject.toml' <<<"$paths" && grep -qx 'CHANGELOG.md' <<<"$paths"; then ships=""; fi  # a release PR
+              labels=$(gh api "repos/$REPO/issues/$number" --jq '[.labels[].name] | join(",")') || return
+              if [ -n "$paths" ] && [ -n "$ships" ] && ! grep -qiE "${NOT_A_CHANGE:-^revert}" <<<"$title" \
+                && [[ ",$labels," != *",skip-changelog,"* ]]; then more="$more $RELEASE_NOTE"; fi
             fi
             more="${more# }"
             if [ -n "$more" ]; then text="$text
 
           $more"; fi
-            case $n in 1|5|10) text="$text
+            # the art line only once the gift is really painted in (art.json names this PR). Not there yet and merged in
+            # the last 3 hours: post nothing now, the next run tries again. Older than that: thank them without it.
+            case $n in 1|5|10)
+              local art late
+              art=$(gh api "repos/${ART_REPO:-connabyss/connabyss}/contents/art.json?ref=art" -H "Accept: application/vnd.github.raw" 2>/dev/null) || art=""
+              if grep -qF "\"https://github.com/$REPO/pull/$number\"" <<<"$art"; then text="$text
 
-          It is also saved for good in my [profile art](https://github.com/connabyss/connabyss/blob/art/DNA.md), with your name on it, and shows as a gold diamond on my [robot chart](https://connabyss.github.io/room/) today." ;; esac
+          It is also saved for good in my [profile art](https://github.com/connabyss/connabyss/blob/art/DNA.md), with your name on it, and shows as a gold diamond on my [robot chart](https://connabyss.github.io/room/) today."
+              else
+                late=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-3H +%Y-%m-%dT%H:%M:%SZ)
+                if [[ "$merged" > "$late" ]]; then echo "#$number: the art has not painted this gift yet" >&2; return 3; fi
+              fi ;;
+            esac
             # one starter issue: open, unassigned and with no comments yet (a claim is a comment), closest to their past
             # titles; a failed lookup just falls back to the list
             # A regular gets "help wanted" issues instead, and the picker below drops the easy and beginner ones.
-            local regular="" wanted="good%20first%20issue"
+            local regular="" wanted="good%20first%20issue" busy=0 q c
+            # one at a time: someone with an issue assigned or a pull request open here gets no new offer (CH 12-13).
+            # A count that can't be read counts as busy, so a second one is never offered by mistake.
+            for q in "is:issue is:open assignee:$author" "is:pull-request is:open author:$author"; do
+              c=$(gh api -X GET search/issues -f q="user:$OWNER_LOGIN $q" --jq .total_count 2>/dev/null) || c=x
+              case $c in 0) ;; *) busy=1 ;; esac
+            done
             if [ "$total" -ge "${REGULAR_AT:-3}" ]; then regular=1; wanted="help%20wanted"; fi
             open=$(gh api "repos/$REPO/issues?state=open&labels=$wanted&per_page=100" \
               --jq '.[] | select(.pull_request == null and (.assignees | length) == 0 and .comments == 0) | [.number, .title, .html_url, ([.labels[].name] | join(","))] | @tsv' 2>/dev/null) || open=""
             # ... and no open pull request names it: someone can take an issue by opening a PR with "Fixes #N" and never
             # comment on the issue (12-11, bite 417's thank-you offered issue 415 while PR 416 was fixing it). If the
             # pull requests can't be read, offer none rather than one that may be taken.
+            if [ "$busy" = 1 ]; then open=""; fi
             if [ -n "$open" ]; then
               if taken=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | "\(.title) \(.body)"' 2>/dev/null); then
                 taken=" $(printf '%s' "$taken" | grep -oE '#[0-9]+' | tr -d '#' | tr '\n' ' ')"
@@ -264,7 +360,7 @@ jobs:
               else text="$text
 
           Want another? [$ptitle]($purl) is open, and nobody has picked it up yet."; fi
-            elif [ -z "$regular" ]; then text="$text
+            elif [ -z "$regular" ] && [ "$busy" = 0 ]; then text="$text
 
           Want another? Here are the [good first issues]($EASY)."; fi
             printf '%s\n%s' "$text" "$thanks_mark"

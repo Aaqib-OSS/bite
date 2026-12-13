@@ -1,7 +1,9 @@
 """The welcome workflow comments on first issues and pull requests and thanks people on merge (2026-11-13).
 Since 2026-12-02 pull requests are handled by an hourly check, because GitHub blocks pull_request_target on
 public repos by default. It must never check out or run anyone's code. No key, no network: `gh` is faked."""
+import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -95,7 +97,7 @@ def test_the_owner_and_bots_are_never_welcomed_on_issues():
 def test_pull_request_checks_never_overlap_and_read_every_page():
     pr_job = FLOW.split("  pull-requests:\n", 1)[1]
     assert "group: welcome-pull-requests" in pr_job and "cancel-in-progress: false" in pr_job
-    assert pr_job.count("gh api --paginate") == 7  # the PR list, each PR's comments, a merged PR's files (shown, and all of them for the release line), reviews, open PRs naming a starter, the hello to edit
+    assert pr_job.count("gh api --paginate") == 8  # the PR list, each PR's comments, a merged PR's files (shown, and all of them for the release line), its commits (co-authors), reviews, open PRs naming a starter, the hello to edit
 
 
 def test_an_owner_comment_after_the_merge_counts_as_the_thank_you():
@@ -125,6 +127,8 @@ case "$args" in
   *"pulls/16/files"*) echo "README.md" ;;
   *"author:bob is:pull-request is:merged merged:<"*) echo 2 ;;
   *"author:lee is:pull-request is:merged merged:<"*) echo "HTTP 502" >&2; exit 1 ;;
+  *"--jq .state"*) echo closed ;;
+  *"art.json"*) echo '"https://github.com/connabyss/bite/pull/16"' ;;
   *"search/issues"*) echo 0 ;;
   *"/comments -f body="*) printf '%s\n===\n' "$args" >> "$FAKE_LOG" ;;
 esac
@@ -187,7 +191,8 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
     assert "made it in" not in posts[1] and "docs(examples)" not in posts[1]
     assert "issues/16/comments" in posts[2]
     assert ("Merged, your first one. Clean work. Thanks @kim.\n\nWhat landed: Typo in the README.\n\n"
-            "It's in [README.md](T/blob/main/README.md) now. Next release.") in posts[2]
+            "It's in [README.md](T/blob/main/README.md) now.\n\n") in posts[2]
+    assert "Next release." not in posts[2]  # docs are live the moment they merge (CH 12-13)
     assert "Closes" not in posts[2]
     # a first merge is a milestone: it points at the gene it earned in the profile art and the Machine Room
     assert "connabyss.github.io/room/" in posts[2] and "connabyss.github.io/room/" not in posts[1]
@@ -222,6 +227,13 @@ FN = "thank_you() {\n" + textwrap.dedent(THANKS) + "\n}\n"
 FAKE_GH_ONE = r'''#!/usr/bin/env bash
 args="$*"
 case "$args" in
+  *"is:open"*) echo "${FAKE_BUSY:-0}" ;;
+  *"--jq .state"*) echo "${FAKE_STATE:-closed}" ;;
+  *"issues/7 --jq"*) printf '%s' "$FAKE_LABELS" ;;
+  *"art.json"*) printf '%s' "${FAKE_ART-\"https://github.com/connabyss/bite/pull/7\"}" ;;
+  *"/commits"*) printf '%s' "$FAKE_COMMITS" ;;
+  *"in:title Revert"*) p=${args##*page=}; p=${p%% *}; v="FAKE_REVERTS_$p"; printf '%s' "${!v}" ;;
+  *"merged:<"*"page="*) p=${args##*page=}; p=${p%% *}; v="FAKE_MINE_$p"; printf '%s' "${!v}" ;;
   *"/files"*"select(.status"*) printf '%s\n' "${FAKE_FILES:-src/x.py}" ;;
   *"/files"*) printf '%s' "${FAKE_ALL-${FAKE_FILES:-src/x.py}}" ;;
   *"pulls/7 --jq"*) printf '%s' "$FAKE_BODY" ;;
@@ -237,18 +249,23 @@ esac
 '''
 
 
+# the real patterns from the workflow's env, so the checks below test what runs
+FLOW_ENV = {k: v for k, v in re.findall(r"^  (LIVE_NOW|NOT_SHIPPED|NOT_A_CHANGE): '([^']*)'", FLOW, re.M)}
+
+
 def thank(tmp_path, title, before, open_issues, body="", talk=0, prs="", regular_at="99", help_issues="", files="",
-          release="", all_files=None):
+          release="", all_files=None, merged="2026-12-02T01:00:00Z", check=True, **fake):
     gh = tmp_path / "gh"
     gh.write_text(FAKE_GH_ONE, encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
     env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", REPO="connabyss/bite", NAME="Bite",
-               EASY="E", RELEASE_NOTE=release, PLAYGROUND="", PLAY_URL="", TREE="T", FAKE_BEFORE=str(before),
+               OWNER_LOGIN="connabyss", **FLOW_ENV, EASY="E", RELEASE_NOTE=release, PLAYGROUND="", PLAY_URL="", TREE="T", FAKE_BEFORE=str(before),
                FAKE_OPEN=open_issues, FAKE_BODY=body, FAKE_TALK=str(talk), FAKE_PRS=prs, REGULAR_AT=regular_at,
-               FAKE_HELP=help_issues, FAKE_FILES=files, **({} if all_files is None else {"FAKE_ALL": all_files}))
-    script = FN + 'thanks_mark="<!-- welcome:merged -->"\nthank_you 7 amy 2026-12-02T01:00:00Z "$1" "52"\n'
-    return subprocess.run(["bash", "-c", script, "x", title], env=env, check=True, capture_output=True,
-                          text=True).stdout
+               FAKE_HELP=help_issues, FAKE_FILES=files, **({} if all_files is None else {"FAKE_ALL": all_files}),
+               **{"FAKE_" + k.upper(): v for k, v in fake.items()})
+    script = FN + 'thanks_mark="<!-- welcome:merged -->"\nthank_you 7 amy "$2" "$1" "52"\n'
+    done = subprocess.run(["bash", "-c", script, "x", title, merged], env=env, check=check, capture_output=True, text=True)
+    return done.stdout if check else done
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
@@ -414,3 +431,146 @@ def test_a_robot_or_test_only_merge_gets_no_release_line(tmp_path):
     assert "Next release." not in out
     out = thank(tmp_path, "chore: nothing", 2, "", files="", all_files="", release="Next release.")
     assert "Next release." not in out
+
+
+ONE_CHECK = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
+FLOW_DIR = Path(__file__).resolve().parent.parent / ".github"
+
+
+@ONE_CHECK
+def test_the_release_line_is_only_said_when_the_change_really_ships(tmp_path):
+    # CH 12-13: "goes out in the next release" is only true for code that ships. Docs and pages are live the moment
+    # they merge, and a release PR, a version bump or a revert isn't a change the next release brings.
+    def says(title="fix: a thing", all_files="bite_check/recent.py", **kw):
+        return "Next release." in thank(tmp_path, title, 2, "", files=all_files, all_files=all_files, release="Next release.", **kw)
+    assert says()
+    assert not says(all_files="README.md\ndocs/live.md")  # docs: live already
+    assert not says(all_files="playground/index.html\ndocs/index.html")  # pages: live already
+    assert not says(all_files="pyproject.toml\nCHANGELOG.md\nserver.json")  # the release PR itself
+    assert not says(title="chore(release): 1.0.14")
+    assert not says(title="Bump the version to 1.0.14")
+    assert not says(title='Revert "fix: a thing"')
+    assert not says(labels="documentation,skip-changelog")  # Release Drafter leaves it out of the notes
+    assert says(labels="bug")
+
+
+def test_the_release_notes_really_thank_people_by_name():
+    # the release line promises a thank-you by name in the notes: Release Drafter's template must have the
+    # contributors in it, and leave out only the owner and bots
+    assert "thanked by name in its notes" in FLOW
+    drafter = (FLOW_DIR / "release-drafter.yml").read_text(encoding="utf-8")
+    assert "$CONTRIBUTORS" in drafter.split("template: |", 1)[1]
+    excluded = drafter.split("exclude-contributors:", 1)[1].split("\n\n", 1)[0].split(":", 1)[0]
+    assert all(x.strip("- ").lower() in ("connabyss", "claude", "claude[bot]") or "bot" in x or x.strip("- ") in ("dependabot", "github-actions", "bite-check", "web-flow")
+               for x in excluded.split("\n") if x.strip().startswith("-"))
+
+
+@ONE_CHECK
+def test_it_only_says_it_is_in_the_examples_when_an_example_changed(tmp_path):
+    assert "examples" not in thank(tmp_path, "fix: a thing", 2, "", files="src/x.py")
+    assert "It's in the [examples](T/examples) now." in thank(tmp_path, "docs: armstrong", 2, "", files="examples/a.trawl")
+
+
+@ONE_CHECK
+def test_closes_names_only_issues_that_really_closed(tmp_path):
+    # a PR that says "Fixes #52" may fix only part of it, and the issue stays open: never say it closed
+    assert "Closes #52." in thank(tmp_path, "fix: a thing", 2, "")
+    assert "Closes" not in thank(tmp_path, "fix: a thing", 2, "", state="open")
+
+
+@ONE_CHECK
+def test_no_new_offer_while_they_already_have_one_going(tmp_path):
+    # one starter at a time: an assigned issue or an open pull request of theirs means no offer, and no list either
+    issues = "31\tTidy the README badges\thttps://x/31\n"
+    assert "x/31" in thank(tmp_path, "fix: a thing", 2, issues)
+    out = thank(tmp_path, "fix: a thing", 2, issues, busy="1")
+    assert "Want another?" not in out and "good first issues" not in out
+    out = thank(tmp_path, "fix: a thing", 2, issues, busy="HTTP 502")  # unreadable counts as busy
+    assert "Want another?" not in out
+
+
+def commit_lines(*commits):
+    return "".join(json.dumps({"a": a, "m": m}) + "\n" for a, m in commits)
+
+
+@ONE_CHECK
+def test_co_authors_are_thanked_too_but_never_bots_or_the_owner(tmp_path):
+    commits = commit_lines(
+        ("amy", "fix: a thing\n\nCo-authored-by: Cy Dee <123+cyd@users.noreply.github.com>\n"
+                "Co-authored-by: Claude <noreply@anthropic.com>"),
+        ("bob", "more"), ("dependabot[bot]", "bump"), ("connabyss", "tidy"),
+        ("", "Co-authored-by: bob <bob@users.noreply.github.com>"))
+    out = thank(tmp_path, "fix: a thing", 2, "", commits=commits)
+    assert "Thanks @amy, @cyd and @bob." in out
+    assert "Thanks @amy." in thank(tmp_path, "fix: a thing", 2, "")
+
+
+@ONE_CHECK
+def test_commit_message_text_cannot_make_up_a_co_author(tmp_path):
+    # CodeRabbit on bite 465: a commit message is the contributor's own words, not an account record. Only GitHub's
+    # author field and a whole Co-authored-by trailer line with a no-reply address count.
+    commits = commit_lines(("amy", 'fix\n@@author mallory\n{"a": "eve", "m": ""}\n'
+                                   "see Co-authored-by: x <zed@users.noreply.github.com> in prose\n"
+                                   "Co-authored-by: [x](y) <rob@evil.example>"))
+    assert "Thanks @amy." in thank(tmp_path, "fix: a thing", 2, "", commits=commits)
+    # a long list stays short
+    many = commit_lines(*[(f"p{i}", "x") for i in range(9)])
+    assert "Thanks @amy, @p0, @p1, @p2, @p3, @p4 and 4 more." in thank(tmp_path, "fix: a thing", 2, "", commits=many)
+
+
+@ONE_CHECK
+def test_a_reverted_merge_is_not_counted(tmp_path):
+    # 5th merge here by count, but one of the earlier ones was reverted: it's the 4th, no milestone yet
+    here = "https://api.github.com/repos/connabyss/bite"
+    out = thank(tmp_path, "fix: a thing", 4, "", mine_1=f"{here}\t3\tfix: an old thing (#3)\n{here}\t4\tfeat: kept\n",
+                reverts_1=f'{here}\tRevert "fix: an old thing (#3)" (#9)\tReverts connabyss/bite#3\n')
+    assert out.startswith("Merged, your 4th across these repos.") and "room/" not in out
+    # a revert in another repo of a different title changes nothing
+    out = thank(tmp_path, "fix: a thing", 4, "", mine_1=f"{here}\t3\tfix: an old thing (#3)\n",
+                reverts_1='https://api.github.com/repos/connabyss/trawl\tRevert "something else"\t\n')
+    assert out.startswith("Merged. Five here")
+
+
+@ONE_CHECK
+def test_a_revert_takes_off_only_the_one_merge_it_names(tmp_path):
+    # CodeRabbit on bite 465: two merges with the same title, one reverted, is one fewer, not two
+    here = "https://api.github.com/repos/connabyss/bite"
+    same = f"{here}\t3\tdocs: typo\n{here}\t5\tdocs: typo\n"
+    out = thank(tmp_path, "fix: a thing", 5, "", mine_1=same,
+                reverts_1=f'{here}\tRevert "docs: typo"\tReverts connabyss/bite#5\n')
+    assert out.startswith("Merged. Five here")
+    # a hand-made revert whose title fits both can't say which: nothing comes off
+    out = thank(tmp_path, "fix: a thing", 4, "", mine_1=same, reverts_1=f'{here}\tRevert "docs: typo"\t\n')
+    assert out.startswith("Merged. Five here")
+    # a revert of a merge on page two still counts
+    filler = "".join(f"{here}\t{100 + i}\tfeat: thing {i}\n" for i in range(100))
+    out = thank(tmp_path, "fix: a thing", 4, "", mine_1=filler, mine_2=f"{here}\t3\tfix: old\n",
+                reverts_1=f'{here}\tRevert "fix: old"\tReverts connabyss/bite#3\n')
+    assert out.startswith("Merged, your 4th across these repos.")
+
+
+@ONE_CHECK
+def test_the_art_line_only_once_the_gift_is_really_painted(tmp_path):
+    assert "connabyss.github.io/room/" in thank(tmp_path, "fix: a thing", 4, "")  # art.json names pull/7
+    # not painted and merged long ago: thank them, without the line
+    out = thank(tmp_path, "fix: a thing", 4, "", art='"https://github.com/connabyss/bite/pull/70"')
+    assert out.startswith("Merged. Five here") and "room/" not in out and "profile art" not in out
+    # not painted yet and just merged: post nothing now, so the next run tries again
+    import datetime as dt
+    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    done = thank(tmp_path, "fix: a thing", 4, "", art="", merged=now, check=False)
+    assert done.returncode != 0 and "<!-- welcome:merged -->" not in done.stdout
+
+
+def test_a_revert_keeps_only_the_line_that_names_its_pr():
+    # CodeRabbit on PF 208: whole revert bodies in one environment variable can pass Linux's 128 KiB limit, and
+    # then nothing is taken off. The workflow's own jq keeps only "Reverts owner/repo#N" from each body.
+    import json, re, shutil, subprocess
+    if not shutil.which("jq"):
+        import pytest
+        pytest.skip("needs jq")
+    jq = re.search(r"in:title Revert\" '([^']*)'", FLOW).group(1)
+    page = {"items": [{"repository_url": "u", "title": 'Revert "x"', "body": "Reverts connabyss/bite#3\n\n" + "y" * 200000},
+                      {"repository_url": "u", "title": "t", "body": None}]}
+    out = subprocess.run(["jq", "-r", jq], input=json.dumps(page), capture_output=True, text=True, check=True).stdout
+    assert out == 'u\tRevert "x"\tReverts connabyss/bite#3\nu\tt\t\n'
