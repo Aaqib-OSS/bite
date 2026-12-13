@@ -1463,7 +1463,7 @@ def check_undo(root: Path, c: dict, cfg) -> str:
         caught, still = c["caught"], []
         for p in missed:  # a later commit's test may notice a piece now: each is checked on today's code
             set_part(c, [p])
-            if today_notices(root, c, cfg) is not True:
+            if today_notices(root, c, cfg) not in (True, "gone"):
                 still.append(p)
         c["caught"] = caught
         c.pop("part_undo", None)
@@ -1799,10 +1799,38 @@ def git_apply_ok(folder: Path, diff: bytes, *flags: str) -> bool:
                           env=env).returncode == 0
 
 
+def lands_once(folder, diff: bytes, before: dict | None = None) -> bool:
+    """Whether every hunk of diff can go in at one place only: in folder's files today, and in before's copies
+    ({path: bytes}, the file as it was with the piece taken out). git apply puts a hunk wherever its lines match, so
+    a piece whose lines (context included) repeat in another function, like two functions with the same body, would
+    "go back in" there even after a later commit only edited the piece itself (bite 476 review, 12-13)."""
+    blocks, path, cur = [], "", None
+    lines = diff.decode("utf-8", "replace").splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
+            cur = None  # a file header (git's or difflib's), not a removed line that starts with "-- "
+        elif cur is None and line.startswith("+++ "):
+            path = line[4:].strip()
+            path = path[2:] if path.startswith("b/") else path
+        elif line.startswith("@@"):
+            cur = []
+            blocks.append((path, cur))
+        elif cur is not None and line[:1] in (" ", "-"):
+            cur.append(line[1:])
+    for rel, lines in blocks:
+        f = Path(folder) / rel
+        texts = [f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""]
+        if before and before.get(rel) is not None:
+            texts.append(before[rel].decode("utf-8", "replace"))
+        if not lines or any(t.count("".join(lines)) != 1 for t in texts):
+            return False
+    return True
+
+
 def today_notices(root: Path, c: dict, cfg):
     """On today's code, with this commit's change taken back out (if it still applies), do today's tests fail where
     they passed before? True or False, or None when Bite can't tell (no later commit, the change no longer applies,
-    or today's tests already fail)."""
+    or today's tests already fail). "gone" for a piece (c["part_undo"]) that a later commit already took back out."""
     head = repo.git(root, "rev-parse", "HEAD")
     if not head or head == c["sha"]:
         return None
@@ -1817,6 +1845,13 @@ def today_notices(root: Path, c: dict, cfg):
             # it, so the change won't come back out as is. Then only the lines it changed must still match.
             diff, flags = change_diff(root, c, 0), ["--unidiff-zero"]
         if not diff or not git_apply_ok(folder, diff, "-R", "--check", *flags):
+            # only with full context: a zero-context patch of added lines goes in anywhere, so it would call a
+            # piece that a later commit only edited "gone" too
+            whole = c.get("part_undo") and change_diff(root, c)
+            if whole and git_apply_ok(folder, whole, "--check") and lands_once(folder, whole, c["part_undo"]):
+                # the piece would go back IN cleanly: today's code already has it taken out (trawl 187, 12-13: a
+                # later commit dropped main()'s extra resolve() again), so there's nothing left for a test to guard
+                return "gone"
             return None  # today's code moved on: can't tell
         doing(c, "on today's code: running the tests with the change in...")
         now = run_tests(fcfg, folder)

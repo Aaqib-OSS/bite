@@ -268,6 +268,60 @@ def test_a_deleted_test_is_not_called_gone_when_bite_cant_tell(tmp_path):
     assert r["result"] == "noticed", r
 
 
+def test_a_piece_a_later_commit_took_back_out_is_not_named(tmp_path):
+    # trawl 187, 12-13: one commit added an extra resolve() in main() that no test needed, and a later commit in the
+    # same pull request dropped it again. Today's code doesn't have that piece, so there's nothing left to guard.
+    root = make(tmp_path)
+    write(root, {"shop.py": ROUNDED.replace("name.title()", "name.strip().title()"),
+                 "tests/test_shop.py": LABEL_TEST.replace("label('tea')", "label(' tea ')")})
+    commit(root, "Fix total rounding")
+    write(root, {"shop.py": SHOP.replace("name.title()", "name.strip().title()")})
+    commit(root, "Tidy: drop the extra rounding again")
+    r = [x for x in bite(root, 2)["commits"] if x["subject"] == "Fix total rounding"][0]
+    assert r["result"] == "noticed" and "PART NOT NOTICED" not in r["label"], r
+
+
+def test_a_piece_a_later_commit_only_edited_is_still_named(tmp_path):
+    # The piece is still there today in another form: that's not "taken back out", so the gap stands.
+    root = make(tmp_path)
+    write(root, {"shop.py": ROUNDED.replace("name.title()", "name.strip().title()"),
+                 "tests/test_shop.py": LABEL_TEST.replace("label('tea')", "label(' tea ')")})
+    commit(root, "Fix total rounding")
+    write(root, {"shop.py": ROUNDED.replace("name.title()", "name.strip().title()").replace(", 2)", ", 3)")})
+    commit(root, "Tidy: three places")
+    r = [x for x in bite(root, 2)["commits"] if x["subject"] == "Fix total rounding"][0]
+    assert r["label"].endswith("PART NOT NOTICED") and "total() in shop.py" in r["detail"], r
+
+
+TWINS = ("def total(prices):\n" + "".join(f"    {x}\n" for x in (
+    "values = list(prices)", "base = sum(values)", "tax = 0", "amount = base", "amount += tax",
+    "amount = max(0, amount)", "return amount")))
+TWINS = TWINS + "\n\n" + TWINS.replace("def total", "def subtotal") + "\n\ndef label(name):\n    return name.title()\n"
+
+
+def test_a_piece_whose_lines_repeat_in_another_function_is_still_named(tmp_path):
+    # bite 476 review: total() and subtotal() share a body. A later commit only edited total()'s piece, but the
+    # piece's patch, context and all, still fits subtotal(): that must not count as "taken back out".
+    root = make(tmp_path, {"shop.py": TWINS})
+    fixed = TWINS.replace("amount = base\n", "amount = round(base, 2)\n", 1)
+    write(root, {"shop.py": fixed.replace("name.title()", "name.strip().title()"),
+                 "tests/test_shop.py": LABEL_TEST.replace("label('tea')", "label(' tea ')")})
+    commit(root, "Fix total rounding")
+    write(root, {"shop.py": fixed.replace("round(base, 2)", "round(base, 3)").replace("name.title()", "name.strip().title()")})
+    commit(root, "Tidy: three places")
+    r = [x for x in bite(root, 2)["commits"] if x["subject"] == "Fix total rounding"][0]
+    assert r["label"].endswith("PART NOT NOTICED") and "total() in shop.py" in r["detail"], r
+
+
+def test_lands_once_counts_where_a_hunk_fits(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n\nx = 1\ny = 2\n", encoding="utf-8")
+    diff = b"diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3\n"
+    assert not recent.lands_once(tmp_path, diff)
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    assert recent.lands_once(tmp_path, diff)
+    assert not recent.lands_once(tmp_path, diff, {"a.py": b"x = 1\ny = 2\nx = 1\ny = 2\n"})  # twins back then
+
+
 def test_today_takes_out_only_the_piece_not_the_whole_change(tmp_path):
     # With a later commit on top, Bite checks the unnoticed piece on today's code too. Taking the whole change out
     # there would let test_label vouch for total() again.
