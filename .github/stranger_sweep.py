@@ -43,6 +43,12 @@ BOARD_TITLE = "Robot manager: who's waiting on us"  # front_desk.py's board: the
 BOARD_TITLES = {BOARD_TITLE, "Front desk: who's waiting on us"}  # its name before 12-11 (renamed on the next write)
 BOARD_MARK = "<!-- front-desk -->"
 MARK = "<!-- stranger-sweep -->"
+# The board lives in the private robot room now (CH 12-12: internal robot reports stay out of public repos), so
+# the report goes there, written by the bots app with a token for that one repo (ROOM_TOKEN). With no way in, it
+# writes nothing: a public board is never the fallback.
+ROOM = os.environ.get("ROBOT_ROOM") or "connabyss/robot-room"
+ROOM_BY = "connabyss-bots[bot]"  # front_desk.py's room board and our comment under it are the bots app's
+ROOM_TITLE = "The board: who's waiting on us"
 SKIP_REPOS = {"coroner"}  # private and inactive (see copy-desk notes); public check below skips private anyway
 
 ROBOTS = {"github-actions[bot]", "night-clerk-bite[bot]", "connabyss-bots[bot]"}
@@ -131,8 +137,9 @@ class Incomplete(Exception):
 
 
 class Sweep(cd.GitHub):
-    def __init__(self, token, repo):
+    def __init__(self, token, repo, home=HOME, by="github-actions[bot]", titles=BOARD_TITLES):
         super().__init__(token, repo)
+        self.home, self.by, self.titles = home, by, titles  # where the board is, who writes it, its names
         self.errors = []  # reads that failed: with any, the report never says "all clean"
         self.failed = set()  # repos (short names) whose read didn't finish: their old rows are kept
 
@@ -235,14 +242,16 @@ class Sweep(cd.GitHub):
 
     def board(self):
         """The Front desk board issue (front_desk.py keeps it, closed, as the one place CH looks)."""
-        found = [i for i in self.pages(f"/repos/{HOME}/issues?state=all&creator=github-actions%5Bbot%5D")
-                 if i.get("title") in BOARD_TITLES and not i.get("pull_request") and BOARD_MARK in (i.get("body") or "")]
+        by = self.by.replace("[", "%5B").replace("]", "%5D")
+        found = [i for i in self.pages(f"/repos/{self.home}/issues?state=all&creator={by}")
+                 if i.get("title") in self.titles and not i.get("pull_request") and BOARD_MARK in (i.get("body") or "")
+                 and (i.get("user") or {}).get("login", self.by) == self.by]
         return min(found, key=lambda i: i["number"]) if found else None
 
     def section(self, board):
         """Our one comment under the board, or None."""
-        mine = [c for c in self.pages(f"/repos/{HOME}/issues/{board['number']}/comments")
-                if (c.get("user") or {}).get("login") == "github-actions[bot]" and MARK in (c.get("body") or "")]
+        mine = [c for c in self.pages(f"/repos/{self.home}/issues/{board['number']}/comments")
+                if (c.get("user") or {}).get("login") == self.by and MARK in (c.get("body") or "")]
         return mine[0] if mine else None
 
     def open_report(self):
@@ -279,14 +288,25 @@ class Sweep(cd.GitHub):
         body = render(rows, self.errors) if rows else f"{MARK}\n{CLEAN}"
         if mine:
             if mine.get("body") != body:
-                self.call("PATCH", f"/repos/{HOME}/issues/comments/{mine['id']}", {"body": body})
+                self.call("PATCH", f"/repos/{self.home}/issues/comments/{mine['id']}", {"body": body})
         else:
-            self.call("POST", f"/repos/{HOME}/issues/{board['number']}/comments", {"body": body})
+            self.call("POST", f"/repos/{self.home}/issues/{board['number']}/comments", {"body": body})
         print(body)
+        if self.home != HOME:
+            return True
         try:  # only once the board holds the report; a failed close never blocks it, and the next run tries again
             self.retire_old_issue(board)
         except Exception as e:  # noqa: BLE001
             print(f"::warning::couldn't close the old stranger sweep issue: {e}")
+        return True
+
+    def take_down_public_section(self):
+        """Once the report is in the robot room, delete the sweep's old comment under the public board in bite."""
+        board = self.board()
+        mine = self.section(board) if board else None
+        if mine:
+            self.call("DELETE", f"/repos/{self.home}/issues/comments/{mine['id']}")
+            print(f"deleted the old public sweep comment under {self.home} issue {board['number']}")
 
 
 def main(argv=None):
@@ -296,14 +316,24 @@ def main(argv=None):
                     help="only run while the report issue is open (the 10-minute re-check, so a fix clears fast)")
     a = ap.parse_args(argv)
     sw = Sweep(os.environ.get("GITHUB_TOKEN"), HOME)
-    if a.if_open and not sw.open_report():
+    room = (Sweep(os.environ["ROOM_TOKEN"], ROOM, home=ROOM, by=ROOM_BY, titles={ROOM_TITLE})
+            if os.environ.get("ROOM_TOKEN") else None)
+    if a.if_open and not (room and room.open_report()):
         print("report is closed: nothing to re-check")
         return 0
     rows = sw.sweep()
     if a.dry:
         print(render(rows, sw.errors) if rows else "all clean" if not sw.errors else "\n".join(sw.errors))
         return 0
-    sw.report(rows)
+    if room is None:
+        print("::warning::no token for the robot room, so the report wasn't written (it never goes on a public board)")
+        return 0
+    room.errors, room.failed = sw.errors, sw.failed
+    if room.report(rows):
+        try:  # a failed delete never undoes the report; the next run tries again
+            sw.take_down_public_section()
+        except Exception as e:  # noqa: BLE001
+            print(f"::warning::couldn't delete the old public sweep comment: {e}")
     return 0
 
 

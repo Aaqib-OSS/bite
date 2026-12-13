@@ -3,7 +3,7 @@ name: Stranger sweep
 # Once a day, read every pinned issue, pinned Discussion and welcome Discussion in CH's public repos the way a
 # newcomer would (.github/stranger_sweep.py): starters that got closed or assigned, dead links, claude.ai links a
 # stranger can't open, and repos with outside pull requests that don't run Copy Desk. What it finds goes in one
-# folded comment under the Front desk board, edited in place, "all clean" when clean. It never edits anyone's post. Plain code, no AI, no key.
+# folded comment under the board in the private robot room, edited in place, "all clean" when clean. It never edits anyone's post. Plain code, no AI, no key.
 # Off switch: set the repository variable STRANGER_SWEEP_OFF to true.
 on:
   schedule:
@@ -23,12 +23,26 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read     # the sweep's own code, and other repos' workflow files
-      issues: write      # keep the one report issue
+      issues: write      # delete its old comment under the public bite board (the report itself goes to the room)
       discussions: read  # pinned and welcome Discussions
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
     steps:
+      # the bots app, on the private robot room only, where the report goes (issues there)
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - env:
           GITHUB_TOKEN: ${{ github.token }}
+          ROOM_TOKEN: ${{ steps.room.outputs.token }}
         run: python3 .github/stranger_sweep.py

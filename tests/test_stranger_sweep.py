@@ -244,8 +244,53 @@ def test_the_ten_minute_recheck_only_runs_while_the_report_is_open(monkeypatch):
     # CH 12-11: a fixed post shouldn't wait a day to clear. Front desk calls --if-open every 10 minutes; with the
     # report closed it must not sweep at all (no link checks, no API budget spent).
     swept = []
+    monkeypatch.setenv("ROOM_TOKEN", "t")
     monkeypatch.setattr(sw.Sweep, "open_report", lambda self: False)
     monkeypatch.setattr(sw.Sweep, "sweep", lambda self: swept.append(1) or [])
     assert sw.main(["--if-open", "--dry"]) == 0 and swept == []
     monkeypatch.setattr(sw.Sweep, "open_report", lambda self: True)
     assert sw.main(["--if-open", "--dry"]) == 0 and swept == [1]
+
+
+ROOM_BOARD = {"number": 5, "title": sw.ROOM_TITLE, "state": "open", "body": sw.BOARD_MARK + " board",
+              "user": {"login": sw.ROOM_BY}, "html_url": "https://github.com/connabyss/robot-room/issues/5"}
+
+
+def test_the_report_goes_to_the_private_robot_room_never_a_public_board(monkeypatch):
+    # CH 12-12/12-13: internal robot reports stay out of public repos. The sweep reads with the repo's own token,
+    # writes its one comment under the robot room's board with the bots app's token, then deletes its old comment
+    # under bite's public board.
+    room_calls, bite_calls = [], []
+    old_public = {"id": 7646480946, "user": {"login": "github-actions[bot]"}, "body": sw.MARK + " old"}
+    pasted = {"id": 11, "user": {"login": "someone"}, "body": sw.MARK + " pasted"}
+
+    def room_call(self, m, p, b=None):
+        room_calls.append((m, p, b))
+        if m != "GET":
+            return None
+        if "/issues/5/comments" in p:
+            return [pasted] if "page=1" in p else []
+        return [ROOM_BOARD] if "page=1" in p and "creator=connabyss-bots%5Bbot%5D" in p else []
+
+    def bite_call(self, m, p, b=None):
+        bite_calls.append((m, p, b))
+        if m != "GET":
+            return None
+        if "/issues/407/comments" in p:
+            return [old_public] if "page=1" in p else []
+        return [BOARD] if "page=1" in p else []
+
+    monkeypatch.setattr(sw.Sweep, "sweep", lambda self: [("a", "u", "dead link: x")])
+    monkeypatch.setattr(sw.Sweep, "call", lambda self, m, p, b=None: (room_call if self.home == sw.ROOM else bite_call)(self, m, p, b))
+    monkeypatch.setenv("ROOM_TOKEN", "t")
+    assert sw.main([]) == 0
+    writes = [c for c in room_calls if c[0] != "GET"]
+    assert [c[:2] for c in writes] == [("POST", "/repos/connabyss/robot-room/issues/5/comments")]  # not the pasted one
+    assert "dead link: x" in writes[0][2]["body"]
+    assert [c[:2] for c in bite_calls if c[0] != "GET"] == [("DELETE", "/repos/connabyss/bite/issues/comments/7646480946")]
+
+    # no way into the room: nothing is written anywhere, least of all the public board
+    room_calls.clear(), bite_calls.clear()
+    monkeypatch.delenv("ROOM_TOKEN")
+    assert sw.main([]) == 0
+    assert [c for c in room_calls + bite_calls if c[0] != "GET"] == []

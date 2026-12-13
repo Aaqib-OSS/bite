@@ -124,13 +124,27 @@ jobs:
       contents: read
       issues: write
       discussions: read
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
     steps:
+      # the bots app, on the private robot room only, where the report goes (issues there)
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: main
           persist-credentials: false
       - env:
           GITHUB_TOKEN: ${{ github.token }}
+          ROOM_TOKEN: ${{ steps.room.outputs.token }}
         run: python3 .github/stranger_sweep.py --if-open
 
   # GitHub drops scheduled runs when it's busy: after this workflow merged (12-11 07:29Z) its 10-minute cron didn't
