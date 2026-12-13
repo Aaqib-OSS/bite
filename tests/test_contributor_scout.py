@@ -319,3 +319,47 @@ def test_the_workflow_is_weekly_has_the_off_switch_and_only_writes_to_the_scout_
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_reads_use_the_read_token_and_writes_keep_the_repos_own(monkeypatch):
+    # first real run, 2026-12-13: the workflow's own token got 403 reading the other repos, so reads take the app token
+    seen = []
+
+    def run(cmd, input=None, env=None, **kw):
+        seen.append((cmd, (env or {}).get("GH_TOKEN")))
+        return subprocess.CompletedProcess(cmd, 0, stdout="{}")
+    monkeypatch.setattr(cs.subprocess, "run", run)
+    monkeypatch.setenv("SCOUT_READ_TOKEN", "read-only")
+    cs.gh("repos/connabyss/trawl/stargazers?per_page=100&page=1")
+    cs.gh("-X", "PUT", "repos/connabyss/bite/contents/contributor_scout.json", data={"content": ""})
+    cs.gh("repos/connabyss/bite/git/refs", data={"ref": "refs/heads/scout"})
+    assert [token for _, token in seen] == ["read-only", None, None]
+
+
+def test_without_a_read_token_reads_use_the_default_token(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cs.subprocess, "run",
+                        lambda cmd, input=None, env=None, **kw: seen.append(env) or
+                        subprocess.CompletedProcess(cmd, 0, stdout="[]"))
+    monkeypatch.delenv("SCOUT_READ_TOKEN", raising=False)
+    cs.gh("repos/connabyss/bite/stargazers")
+    assert seen == [None]
+
+
+def test_a_failed_read_says_which_path_broke(monkeypatch, capsys):
+    monkeypatch.delenv("CONTRIBUTOR_SCOUT_OFF", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "connabyss/bite")
+    monkeypatch.setattr(cs.sys, "argv", ["contributor_scout.py"])
+
+    def run(path, data=None):
+        raise subprocess.CalledProcessError(1, ["gh", "api", path],
+                                            stderr="gh: Resource not accessible by integration (HTTP 403)")
+    monkeypatch.setattr(cs, "gh", run)
+    assert cs.main() == 1
+    out = capsys.readouterr().out
+    assert "HTTP 403" in out and "reading repos/connabyss/bite/stargazers" in out
+
+
+def test_the_workflow_hands_the_script_a_read_only_app_token():
+    assert "permission-metadata: read" in FLOW and "repositories: bite,trawl,past-forever" in FLOW
+    assert "SCOUT_READ_TOKEN: ${{ steps.app.outputs.token }}" in FLOW

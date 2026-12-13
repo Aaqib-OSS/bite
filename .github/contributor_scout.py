@@ -32,12 +32,27 @@ MAX_PEOPLE = 600      # one run stays well under the token's hourly request limi
 
 
 def gh(*args, data=None):
+    """One GitHub API call. A read (no body, no -X) uses SCOUT_READ_TOKEN when the workflow set one: the workflow's
+    own token is scoped to this repo, and GitHub answers 403 "Resource not accessible by integration" when it asks
+    about the other two (seen on the first run, 2026-12-13). Writes always use this repo's own token."""
     cmd = ["gh", "api", *args]
     if data is not None:
         cmd += ["--input", "-"]
-    out = subprocess.run(cmd, input=json.dumps(data) if data is not None else None,
+    env = None
+    read_token = os.environ.get("SCOUT_READ_TOKEN", "").strip()
+    if read_token and data is None and "-X" not in args:
+        env = {**os.environ, "GH_TOKEN": read_token}
+    out = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, env=env,
                          capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return json.loads(out) if out.strip() else None
+
+
+def what_failed(err):
+    """The failed call's path and GitHub's answer, so a red run says which read broke."""
+    cmd = err.cmd if isinstance(err.cmd, (list, tuple)) else []
+    paths = [a for a in cmd[2:] if a not in ("-X", "PUT", "POST", "--input", "-")]
+    where = f" (reading {paths[0]})" if paths else ""
+    return f"{(err.stderr or '').strip()[:200]}{where}"
 
 
 def gh_or_none(path):
@@ -190,7 +205,7 @@ def main():
         per_person, partial = collect()
     except subprocess.CalledProcessError as err:
         # one list failing (a repo's or a person's) would give a lopsided count, so write nothing and let the run go red
-        print(f"Couldn't read everything from GitHub, so nothing was written: {(err.stderr or '').strip()[:200]}")
+        print(f"Couldn't read everything from GitHub, so nothing was written: {what_failed(err)}")
         return 1
     result = build(now, per_person, partial)
     text = summary(result)

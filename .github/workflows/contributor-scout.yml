@@ -25,7 +25,20 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write       # the one file on the scout branch (never main)
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
     steps:
+      # read-only token for the three repos' stars and forks: this workflow's own token can't read the other two
+      # (403 on the first run). The bots app is installed on all three; metadata read is all it asks for.
+      - id: app
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: bite,trawl,past-forever
+          permission-metadata: read
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: main  # always main's copy of the script
@@ -34,5 +47,6 @@ jobs:
           persist-credentials: false
       - env:
           GITHUB_TOKEN: ${{ github.token }}
+          SCOUT_READ_TOKEN: ${{ steps.app.outputs.token }}
           CONTRIBUTOR_SCOUT_OFF: ${{ vars.CONTRIBUTOR_SCOUT_OFF }}
         run: python3 .github/contributor_scout.py
