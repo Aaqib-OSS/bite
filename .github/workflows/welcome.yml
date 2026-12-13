@@ -58,6 +58,11 @@ env:
   TREE: https://github.com/connabyss/bite/tree/main
   NAME: Bite
   RELEASE_NOTE: "It goes out in the next Bite release, and you'll be thanked by name in its notes."
+  # CH 12-13 (bite 462): a regular (this many merges across the owner's repos, counting this one) is never offered a
+  # beginner issue: only an open "help wanted" one that isn't marked easy or beginner, or nothing at all.
+  REGULAR_AT: "3"
+  # Files that never ship in a release (a grep -E pattern): a merge that only touches these gets no release line.
+  NOT_SHIPPED: '^(\.github/|tests/|\.coderabbit\.yaml$)'
   PLAYGROUND: ""  # changed files that show up in the playground (a grep -E pattern, empty: none)
   AUTO: "<sub>This hello is automatic.</sub>"
   # One optional question for first-timers. Answers that say how they got here are collected by the daily
@@ -186,7 +191,14 @@ jobs:
 
           $said"; fi
             more="${closes:+Closes #${closes// /, #}.}$try"
-            if [ -n "$RELEASE_NOTE" ]; then more="$more $RELEASE_NOTE"; fi
+            # only when something that ships changed: a robot or test-only merge isn't in a release (CH 12-13, bite 462)
+            # Every path counts here, removed ones too: deleting shipped code ships, and a PR that only deletes a robot
+            # doesn't. No paths read means no promise.
+            if [ -n "$RELEASE_NOTE" ]; then
+              local paths
+              paths=$(gh api --paginate "repos/$REPO/pulls/$number/files?per_page=100" --jq '.[].filename') || return
+              if [ -n "$paths" ] && grep -qvE "${NOT_SHIPPED:-^(\.github/|tests/)}" <<<"$paths"; then more="$more $RELEASE_NOTE"; fi
+            fi
             more="${more# }"
             if [ -n "$more" ]; then text="$text
 
@@ -196,8 +208,11 @@ jobs:
           It is also saved for good in my [profile art](https://github.com/connabyss/connabyss/blob/art/DNA.md), with your name on it, and shows as a gold diamond on my [robot chart](https://connabyss.github.io/room/) today." ;; esac
             # one starter issue: open, unassigned and with no comments yet (a claim is a comment), closest to their past
             # titles; a failed lookup just falls back to the list
-            open=$(gh api "repos/$REPO/issues?state=open&labels=good%20first%20issue&per_page=100" \
-              --jq '.[] | select(.pull_request == null and (.assignees | length) == 0 and .comments == 0) | [.number, .title, .html_url] | @tsv' 2>/dev/null) || open=""
+            # A regular gets "help wanted" issues instead, and the picker below drops the easy and beginner ones.
+            local regular="" wanted="good%20first%20issue"
+            if [ "$total" -ge "${REGULAR_AT:-3}" ]; then regular=1; wanted="help%20wanted"; fi
+            open=$(gh api "repos/$REPO/issues?state=open&labels=$wanted&per_page=100" \
+              --jq '.[] | select(.pull_request == null and (.assignees | length) == 0 and .comments == 0) | [.number, .title, .html_url, ([.labels[].name] | join(","))] | @tsv' 2>/dev/null) || open=""
             # ... and no open pull request names it: someone can take an issue by opening a PR with "Fixes #N" and never
             # comment on the issue (12-11, bite 417's thank-you offered issue 415 while PR 416 was fixing it). If the
             # pull requests can't be read, offer none rather than one that may be taken.
@@ -214,7 +229,7 @@ jobs:
             past=$(gh api -X GET search/issues -f q="repo:$REPO author:$author is:pull-request is:merged" --jq '.items[].title' 2>/dev/null) || past=""
             pick=""
             if [ -n "$open" ]; then
-              pick=$(OPEN="$open" PAST="$past $title" python3 -c '
+              pick=$(OPEN="$open" PAST="$past $title" REGULAR="$regular" python3 -c '
           import os, re
           stop = set("the and for with from that this into when what your than then them they have only make adds about".split())
           # the project names are in almost every title, so sharing one says nothing about the work (12-12: a
@@ -225,7 +240,10 @@ jobs:
           past = words(os.environ["PAST"])
           best = None
           for line in os.environ["OPEN"].splitlines():
-              num, title, url = line.split("\t")
+              num, title, url, *labels = line.split("\t")
+              labels = labels[0].split(",") if labels else []
+              if os.environ.get("REGULAR") and ("difficulty: easy" in labels or re.search(r"beginner", title, re.I)):
+                  continue  # CH 12-13: someone with a few merges is no beginner
               if re.search(r"\bshort[-\s]+readme\b", title, re.I):
                   continue  # CH wants full translations only: never point anyone at a "short README" one
               score = len(words(title) & past)
@@ -246,7 +264,7 @@ jobs:
               else text="$text
 
           Want another? [$ptitle]($purl) is open, and nobody has picked it up yet."; fi
-            else text="$text
+            elif [ -z "$regular" ]; then text="$text
 
           Want another? Here are the [good first issues]($EASY)."; fi
             printf '%s\n%s' "$text" "$thanks_mark"

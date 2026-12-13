@@ -95,7 +95,7 @@ def test_the_owner_and_bots_are_never_welcomed_on_issues():
 def test_pull_request_checks_never_overlap_and_read_every_page():
     pr_job = FLOW.split("  pull-requests:\n", 1)[1]
     assert "group: welcome-pull-requests" in pr_job and "cancel-in-progress: false" in pr_job
-    assert pr_job.count("gh api --paginate") == 6  # the PR list, each PR's comments, a merged PR's files, reviews, open PRs naming a starter, the hello to edit
+    assert pr_job.count("gh api --paginate") == 7  # the PR list, each PR's comments, a merged PR's files (shown, and all of them for the release line), reviews, open PRs naming a starter, the hello to edit
 
 
 def test_an_owner_comment_after_the_merge_counts_as_the_thank_you():
@@ -191,8 +191,10 @@ def test_hourly_check_greets_and_thanks_once_and_skips_the_owner(tmp_path):
     assert "Closes" not in posts[2]
     # a first merge is a milestone: it points at the gene it earned in the profile art and the Machine Room
     assert "connabyss.github.io/room/" in posts[2] and "connabyss.github.io/room/" not in posts[1]
-    # no starter issue could be read, so it falls back to the list
-    assert "[good first issues](E)" in posts[1]
+    # no starter issue could be read, so a newcomer gets the list; a regular (bob, 3rd merge) never gets pointed at
+    # the beginner list (CH 12-13, bite 462)
+    assert "[good first issues](E)" in posts[2]
+    assert "good first issues" not in posts[1] and "Want another?" not in posts[1]
     assert not any("issues/17/comments" in p for p in posts)
     assert not any("issues/18/comments" in p or "issues/19/comments" in p for p in posts)
 
@@ -220,11 +222,13 @@ FN = "thank_you() {\n" + textwrap.dedent(THANKS) + "\n}\n"
 FAKE_GH_ONE = r'''#!/usr/bin/env bash
 args="$*"
 case "$args" in
-  *"/files"*) echo "src/x.py" ;;
+  *"/files"*"select(.status"*) printf '%s\n' "${FAKE_FILES:-src/x.py}" ;;
+  *"/files"*) printf '%s' "${FAKE_ALL-${FAKE_FILES:-src/x.py}}" ;;
   *"pulls/7 --jq"*) printf '%s' "$FAKE_BODY" ;;
   *"is:issue"*) echo "${FAKE_TALK:-0}" ;;
   *"is:merged merged:<"*) echo "$FAKE_BEFORE" ;;
   *"labels=good%20first%20issue"*) printf '%s' "$FAKE_OPEN" ;;
+  *"labels=help%20wanted"*) printf '%s' "$FAKE_HELP" ;;
   *"pulls?state=open"*) [ "$FAKE_PRS" = FAIL ] && exit 1
     # one line per page: without --paginate only the first page comes back
     if [[ $* == *--paginate* ]]; then printf '%s' "$FAKE_PRS"; else printf '%s' "$FAKE_PRS" | head -n 1; fi ;;
@@ -233,13 +237,15 @@ esac
 '''
 
 
-def thank(tmp_path, title, before, open_issues, body="", talk=0, prs=""):
+def thank(tmp_path, title, before, open_issues, body="", talk=0, prs="", regular_at="99", help_issues="", files="",
+          release="", all_files=None):
     gh = tmp_path / "gh"
     gh.write_text(FAKE_GH_ONE, encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
     env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", REPO="connabyss/bite", NAME="Bite",
-               EASY="E", RELEASE_NOTE="", PLAYGROUND="", PLAY_URL="", TREE="T", FAKE_BEFORE=str(before),
-               FAKE_OPEN=open_issues, FAKE_BODY=body, FAKE_TALK=str(talk), FAKE_PRS=prs)
+               EASY="E", RELEASE_NOTE=release, PLAYGROUND="", PLAY_URL="", TREE="T", FAKE_BEFORE=str(before),
+               FAKE_OPEN=open_issues, FAKE_BODY=body, FAKE_TALK=str(talk), FAKE_PRS=prs, REGULAR_AT=regular_at,
+               FAKE_HELP=help_issues, FAKE_FILES=files, **({} if all_files is None else {"FAKE_ALL": all_files}))
     script = FN + 'thanks_mark="<!-- welcome:merged -->"\nthank_you 7 amy 2026-12-02T01:00:00Z "$1" "52"\n'
     return subprocess.run(["bash", "-c", script, "x", title], env=env, check=True, capture_output=True,
                           text=True).stdout
@@ -369,3 +375,42 @@ def test_sharing_only_the_projects_name_is_not_close_and_short_readme_offers_are
     hyphen = ("254\tTranslate the short-README into French\thttps://x/254\n"
               "204\tTry a new trick on Bite and add it to TRICKS.md\thttps://x/204\n")
     assert "x/254" not in thank(tmp_path, "feat: add Bite live pre-commit hook", 2, hyphen)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
+def test_a_regular_is_never_offered_a_beginner_issue(tmp_path):
+    # CH 12-13 on bite 462: Mohamed's fifth merge was offered "Add the README in Turkish (docs, beginner)". Someone
+    # with a few merges gets an open "help wanted" issue that isn't easy or beginner, or no offer at all.
+    assert 'REGULAR_AT: "3"' in FLOW
+    easy = "418\tAdd the README in Turkish (docs, beginner)\thttps://x/418\tdocumentation,good first issue,difficulty: easy\n"
+    help_ = (easy + "419\tFix the beginner guide\thttps://x/419\thelp wanted\n"
+             + "420\tAdd examples for Beginners\thttps://x/420\thelp wanted\n"
+             + "369\tHelp wanted: build the Contributor scout robot\thttps://x/369\thelp wanted,help wanted: robot\n")
+    out = thank(tmp_path, "feat(robots): restore drill", 4, easy, regular_at="3", help_issues=help_)
+    assert "x/418" not in out and "x/419" not in out and "x/420" not in out and "eginner" not in out
+    assert "[Help wanted: build the Contributor scout robot](https://x/369)" in out
+    # nothing fit: no offer, and never the list of beginner issues either
+    out = thank(tmp_path, "feat(robots): restore drill", 4, easy, regular_at="3", help_issues=easy)
+    assert "Want another?" not in out and "good first issues" not in out
+    # a newcomer still gets the starter issues, as before
+    out = thank(tmp_path, "fix: a thing", 0, easy, regular_at="3", help_issues=help_)
+    assert "[Add the README in Turkish (docs, beginner)](https://x/418)" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="the workflow step is bash")
+def test_a_robot_or_test_only_merge_gets_no_release_line(tmp_path):
+    # CH 12-13 on bite 462: a new workflow under .github/ never goes out in a Bite release, so the thank-you
+    # mustn't promise it does.
+    out = thank(tmp_path, "feat(robots): restore drill", 2, "", files=".github/restore_drill.py\n.github/workflows/x.yml\ntests/test_x.py",
+                release="Next release.")
+    assert "Next release." not in out
+    out = thank(tmp_path, "fix: a thing", 2, "", files=".github/x.py\nbite_check/recent.py", release="Next release.")
+    assert "Next release." in out
+    # removed files count too: deleting shipped code ships, and deleting only a robot doesn't
+    out = thank(tmp_path, "fix: drop old code", 2, "", files="tests/test_x.py", all_files="tests/test_x.py\nbite_check/old.py",
+                release="Next release.")
+    assert "Next release." in out
+    out = thank(tmp_path, "chore: drop a robot", 2, "", files="", all_files=".github/workflows/old.yml", release="Next release.")
+    assert "Next release." not in out
+    out = thank(tmp_path, "chore: nothing", 2, "", files="", all_files="", release="Next release.")
+    assert "Next release." not in out
