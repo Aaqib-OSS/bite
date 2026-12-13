@@ -62,8 +62,8 @@ The tests need no key and no network. They should all pass before and after your
 ## Your pull request
 
 Opening a PR fills in a short template: what changed and why, and how you checked it. If the title isn't a
-Conventional Commit or "How you checked it" is empty, the PR desk robot leaves one friendly note that turns into a
-check mark once it's fixed. It never blocks your PR. The one real ask:
+Conventional Commit or "How you checked it" is empty, the maintainer will ask you about it in a review. It never
+blocks your PR on its own. The one real ask:
 
 - **For a bug fix, a test that fails without your change.** That's Bite's whole point, so we hold ourselves to
   it too. Not sure your test catches it? Run `bite live` before you commit: it tells you whether any test

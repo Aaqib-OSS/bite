@@ -241,7 +241,8 @@ rerun someone else's check, see [CASES.md](https://github.com/connabyss/bite/blo
 
 ## Made by these people
 
-Thank you to everyone who has helped make Bite. Want to be here? Pick a
+Thank you to everyone who has helped make Bite. Under each name: 💻 wrote code, 📖 wrote docs, 🚇 worked on
+Bite's own CI. Want to be here? Pick a
 [good first issue](https://github.com/connabyss/bite/labels/good%20first%20issue).
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->

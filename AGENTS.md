@@ -70,8 +70,9 @@ bite --free
    comment; the Action's `write-tests: true` with `anthropic-api-key`). The Action also offers each kept test as a
    download (bite-missing-tests), and with `open-pr: true` opens a pull request with them into the checked branch.
 
-**What it found on public repos, honestly** (evidence/RECENT.md): 104 fix claims in 11 projects (these runs
-looked at commits made with Claude Code), 4 false "done" shown, all real. The two that matter: the prosemirror-py
+**What it found on public repos, honestly:** across every round so far, 137 fix claims tested and 8 false (the README's
+Limits section). The latest rounds alone (evidence/RECENT.md): 104 fix claims in 11 projects (all commits made with
+Claude Code), 4 false "done" shown, all real. The two that matter: the prosemirror-py
 memory leak in [docs/track-record.md](docs/track-record.md), and a
 python-vcr-tests database recorder that said it recorded every query but kept only the last one per cursor. Most
 repos had none: on well-kept code, AI fix claims mostly hold, and Bite stays quiet. The second check threw out
@@ -161,7 +162,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It applies to you too. These are 
 - Add an `Assisted-by: <tool>` line to the commit message or the pull request. Fill in the template's "How you
   checked it" with the commands you ran, and check its two boxes honestly.
 - When you draft a review of someone's pull request, follow "How we review" in CONTRIBUTING.md.
-- After you open the pull request, read every bot comment, not just the first one: CI, the PR desk note,
+- After you open the pull request, read every bot comment, not just the first one: CI,
   Bite's own check and CodeRabbit (its full review can land minutes after its first pass, and its summary has
   checks too). Fix what's real or reply saying why not. Push your fixes in one commit, not a drip of small ones.
 - Don't reply to each review round. Fix what's real in your next push and resolve the threads you fixed. Once the
