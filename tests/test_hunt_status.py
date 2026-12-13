@@ -60,6 +60,12 @@ def test_the_comment_carries_the_status_for_the_machine_room(tmp_path):
     assert got == s
 
 
+def test_the_speed_line_counts_chunks_at_a_time_not_cores(tmp_path):
+    # The PC has 6 cores and runs 10 chunks at once on its 12 threads: "on 10 cores" was wrong (CH, 12-13).
+    text = h.body(h.read(hunt(tmp_path, {0: 0}), NOW))
+    assert "6 chunks at a time" in text and "cores" not in text
+
+
 class FakeGH:
     def __init__(self):
         self.listed = {}

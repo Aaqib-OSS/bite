@@ -77,7 +77,7 @@ def body(s):
              f"No a(13) below **{s['cleared_to']:,}** ({s['cleared_to'] / s['base']:.2f} × a(12)).",
              ]
     if s.get("per_hour"):
-        lines.append(f"About {s['per_hour'] / 1e12:.2f} trillion numbers an hour on {s['workers']} cores.")
+        lines.append(f"About {s['per_hour'] / 1e12:.2f} trillion numbers an hour, {s['workers']} chunks at a time.")
     lines += ["", f"<sub>Updated {s['at']} by night-clerk-bite[bot], a script on the maintainer's PC that reads the "
                   "hunt's receipts. It never posts what a chunk found: a find is checked by hand first.</sub>",
               f"<!-- {MARK}{json.dumps(s, separators=(',', ':'))} -->"]
