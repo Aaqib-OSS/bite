@@ -855,7 +855,7 @@ def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False, public=None):
                 except (urllib.error.URLError, OSError, ValueError, KeyError, PermissionError):
                     continue
         said = nudge_text(b, owner, files)
-        body = f"@{owner} {said} {NUDGE_MARK}"
+        body = f"{said} {NUDGE_MARK}"  # no @: only the one daily note may ping CH (12-13, his Mentioned list)
         if cfg.get("dry_run", True):
             log(f"night shift (dry run): would nudge {owner} on {key}")
         else:
@@ -871,7 +871,7 @@ def nudge(cfg, st, now, log, gh_for, owner, stopped=lambda: False, public=None):
                     continue
                 gh_for(str(where["repo"]).lower()).call(
                     "POST", f"/repos/{str(where['repo']).lower()}/issues/{int(where['number'])}/comments",
-                    {"body": f"@{owner} {link(b)} {b.get('title', '')}: {said} {NUDGE_MARK}"})
+                    {"body": f"{link(b)} {b.get('title', '')}: {said} {NUDGE_MARK}"})
             log(f"night shift: nudged {owner} on {key}")
         done[key] = now
         out.append(key)

@@ -966,7 +966,8 @@ def test_the_fast_lane_nudges_once_on_a_pr_only_ch_can_move_after_an_hour():
         f"{REPO}#382", "connabyss/connabyss.github.io#31"]
     paths = [c[1] for c in gh.calls]
     assert paths == [f"/repos/{REPO}/issues/382/comments", f"/repos/{REPO}/issues/380/comments"]  # site -> ping issue
-    assert all(c[2]["body"].startswith("@connabyss") for c in gh.calls) and "[connabyss.github.io #31](s)" in gh.calls[1][2]["body"]
+    # never an @: CH's Mentioned list is only for true asks, and the daily note already lists these (12-13)
+    assert not any("@connabyss" in c[2]["body"] for c in gh.calls) and "[connabyss.github.io #31](s)" in gh.calls[1][2]["body"]
     assert so.nudge(cfg, st, NOW + 7200, print, gh_for, "connabyss", lambda: False, OpenPRs()) == [
         f"{REPO}#383"]  # never again
 
@@ -1522,7 +1523,7 @@ def test_the_fast_lane_never_says_opened_as_you_on_someone_elses_pr_and_names_th
     assert sent == ["connabyss/connabyss#88"]  # PR 81 is ours (CH's login): Claude merges it, no nudge (12-11)
     (theirs,) = (c[2]["body"] for c in gh.calls)
     assert "opened as you" not in theirs and "Your PR" not in theirs and "under your name" not in theirs
-    assert theirs.startswith("@connabyss mohamednabel91's PR (an outside contributor) changes "
+    assert theirs.startswith("mohamednabel91's PR (an outside contributor) changes "
                              ".github/scripts/room/room.py, a file only you can OK. Review it, then merge or close it.")
 
 

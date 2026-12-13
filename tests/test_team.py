@@ -223,7 +223,7 @@ def test_the_manager_notes_ch_once_a_day_after_10_pm_and_only_when_hes_needed():
     desk = Board()
     body, _ = fd.run(desk, True, False, now=datetime(2026, 12, 12, 3, 5, tzinfo=timezone.utc), ping_on=True)  # 10:05 PM
     notes = [b["body"] for m, p, b in desk.posted if p.endswith("/issues/407/comments")]
-    assert len(notes) == 1 and notes[0].startswith(fd.NOTE_MARK) and "@connabyss, one thing needs you tonight" in notes[0]
+    assert len(notes) == 1 and notes[0].startswith(fd.NOTE_MARK) and "One thing needs you tonight" in notes[0]  # no @ in public (12-13)
     assert "bite issue 9" in notes[0] and team.lint(BOT, notes[0]) == []  # the note passes its own check
     # the next pass the same night sends nothing more
     state = fd.STATE_RE.search(body).group(1)
@@ -342,6 +342,15 @@ def test_someone_elses_marker_on_the_board_doesnt_stop_the_note():
     desk = Fake()
     fd.run(desk, True, False, now=datetime(2026, 12, 12, 3, 30, tzinfo=timezone.utc), ping_on=True)
     assert len([p for p in desk.posted if p[1].endswith("/comments")]) == 1
+
+
+def test_the_public_board_note_never_mentions_ch():
+    # 12-13, CH's Mentioned list: bite 407's "@connabyss, one thing needs you tonight" sat among robot pings. A
+    # public comment never @s him; the room note (its own issue, assigned to him) is what reaches his phone
+    desk = Board()
+    fd.run(desk, True, False, now=datetime(2026, 12, 12, 3, 30, tzinfo=timezone.utc), ping_on=True)
+    (note,) = [p[2]["body"] for p in desk.posted if p[1].endswith("/comments")]
+    assert "@connabyss" not in note and "One thing needs you tonight" in note and fd.NOTE_MARK in note
 
 
 def test_a_note_that_couldnt_go_out_is_tried_on_the_next_quick_pass():

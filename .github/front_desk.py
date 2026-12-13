@@ -1448,8 +1448,10 @@ def run(desk, full, dry, now=None, fixer=None, ring_on=False, nudge=None, ping_o
                 note_state = {"note_retry": True}
             print("manager: tonight's note was already sent" if sent else "manager: couldn't check the board; next pass")
         elif ping_on and issue:
+            # a public comment never @s CH (12-13): his Mentioned list is for true asks; the room note assigns him
+            public_note = re.sub(f"@{OWNER}, (.)", lambda m: m.group(1).upper(), note, count=1)
             if desk.safely("note", lambda: desk.call("POST", f"/repos/{HOME}/issues/{issue['number']}/comments",
-                                                     {"body": note}) or True, False):
+                                                     {"body": public_note}) or True, False):
                 print("manager: sent tonight's note")
             else:
                 note_state = {"note_retry": True}  # try again next pass
