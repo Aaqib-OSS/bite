@@ -1,0 +1,40 @@
+name: Stranger read
+# Reads the lines a pull request adds to pages strangers read (READMEs, docs, pages, issue forms) and fails on what
+# a newcomer would trip over: UK spellings, in-house words, promises about robots that were switched off, a wrong
+# "N languages", a picture with no alt text. Only added lines count, so older text never blocks anyone.
+# The slow read by a person still happens after every page change; this is the part a script can do.
+# How it works and what it allows: .github/stranger_read.py and .github/stranger-read.json. No AI, no key.
+# Off switch: set the repository variable STRANGER_READ_OFF to true.
+on:
+  pull_request:
+    paths:
+      - "**.md"
+      - "**.html"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/stranger_read.py"
+      - ".github/stranger-read.json"
+      - ".github/workflows/stranger-read.yml"
+
+permissions: {}
+
+concurrency:
+  group: stranger-read-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  read:
+    if: vars.STRANGER_READ_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the checker
+        run: python3 .github/stranger_read.py --selftest
+      # HEAD is GitHub's trial merge of this PR into today's base, so HEAD^1 is the base as it is now
+      - name: Read what this pull request adds
+        run: python3 .github/stranger_read.py HEAD^1

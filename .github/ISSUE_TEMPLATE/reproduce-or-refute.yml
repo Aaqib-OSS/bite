@@ -43,7 +43,7 @@ body:
     attributes:
       label: Environment
       description: Version, OS, and the commit or release you ran.
-      placeholder: "bite-check 0.x, Windows 11, Python 3.12, commit abc1234"
+      placeholder: "bite 1.x.y, Windows 11, Python 3.12, commit abc1234"
     validations:
       required: true
   - type: input

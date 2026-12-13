@@ -18,7 +18,7 @@ Bite: did your coding agent's recent "done" commits really do what they said?
     bite --free-checks 10     how many commits step 1 checks (default 6)
     bite --again              test claims again even if an earlier run already tested them
     bite --all                same as plain bite (kept so older commands still work)
-    bite --roast              the same results, worded a little more gently
+    bite --roast              the same results, told with a joke
     bite --quick              faster: skip the piece-by-piece check, the flaky-test rerun and the deleted-test check
                               (--part-runs N: test runs the piece check may use in one run, 6 by default)
     bite --since main         only commits that main doesn't have (the pull request check uses this)
@@ -139,7 +139,7 @@ SPEED = re.compile(r"^perf(\([^)]*\))?!?:|\b(faster|speed(s|ing)?[ -]?up|lazy|la
 # Gradle stops when its --tests filter matches nothing; Maven's summary says how many ran.
 RAN_NOTHING = re.compile(r"No test matches the given testcase filter|No test is available in|No tests found for given includes")
 DOTNET_FILTER = '--filter "FullyQualifiedName~BiteClaim"'
-ROAST = [False]  # --roast: the same results, worded a little more gently
+ROAST = [False]  # --roast: the same results, told with a joke
 # Earned when every change Bite checked had a test that noticed it; a repo can show it in its README.
 BADGE = "[![Bite-proof ✅](https://img.shields.io/badge/Bite--proof-%E2%9C%85-black)](https://github.com/connabyss/bite)"
 

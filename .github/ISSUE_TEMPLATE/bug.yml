@@ -37,7 +37,7 @@ body:
     attributes:
       label: Bite version
       description: What `bite --version` prints.
-      placeholder: bite 1.0.8
+      placeholder: bite 1.x.y
   - type: input
     id: testcmd
     attributes:

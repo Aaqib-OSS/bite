@@ -360,7 +360,7 @@ JOBS = {
               "fuzz.yml self-check.yml bite.yml readme-smoke.yml flaky-hunter.yml room-phone.yml lessons.yml "
               "tech-debt-scout.yml license-check.yml backup-bundles.yml restore-drill.yml github:dependabot-updates "
               "github:update-graph github:codeql",
-    "DOCS": "docs-keeper.yml copy-desk.yml findability.yml stranger-sweep.yml desk.yml clerk:explain_back",
+    "DOCS": "docs-keeper.yml copy-desk.yml findability.yml stranger-sweep.yml stranger-read.yml desk.yml clerk:explain_back",
     "PAGES": "pages.yml playground.yml speed.yml fresh-catch.yml demos.yml rosetta.yml census.yml siege.yml art.yml "
              "fan-radar.yml insights.yml refresh.yml room.yml wall.yml company.yml repairs.yml sitemap.yml "
              "clerk:siege clerk:hunt github:pages-build-deployment",

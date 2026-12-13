@@ -1,0 +1,26 @@
+{
+  "_why": "Settings for .github/stranger_read.py, the script half of the stranger read. allow: words that are right here on purpose. retired: phrases that promise a robot that was switched off; the why says when and why.",
+  "allow": [],
+  "retired": [
+    {
+      "text": "PR desk note",
+      "why": "robots are muted toward outside contributors since 12-12; the maintainer answers people himself"
+    },
+    {
+      "text": "says hi when",
+      "why": "robot hellos are off since 12-12"
+    },
+    {
+      "text": "with what each example printed",
+      "why": "the example listings on outside pull requests are off since 12-12"
+    },
+    {
+      "text": "a robot leaves one",
+      "why": "the PR desk robot is muted toward outside contributors since 12-12"
+    },
+    {
+      "text": "PR desk robot",
+      "why": "the PR desk robot is muted toward outside contributors since 12-12"
+    }
+  ]
+}

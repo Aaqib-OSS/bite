@@ -1,5 +1,5 @@
-<!-- Thanks for the pull request! Fill in the two parts below. If something's missing, a robot leaves one
-     friendly note. It never blocks anything.
+<!-- Thanks for the pull request! Fill in the two parts below. If something's missing, the maintainer
+     will ask in a review. Nothing blocks on it alone.
      CodeRabbit (an AI reviewer) comments within minutes. Fixed what it flagged? Click "Resolve conversation".
      Disagree or not sure? Reply or ask, and a maintainer will resolve it for you. -->
 

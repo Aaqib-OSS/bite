@@ -6,9 +6,9 @@ ROOT = Path(__file__).resolve().parent.parent
 UK = re.compile(r"\b(colours?|coloured|behaviours?|favourites?|maths|labelled|modelled|whilst|recognis\w*|optimis\w*|"
                 r"organis\w*|centre|licence|ticked|unticked)\b", re.I)
 # Files that use the UK spelling on purpose: this one, a test that compares the two, and Copy Desk's UK-to-US
-# list (.github/copy_desk.py) with its test.. Translations are skipped too.
+# list (.github/copy_desk.py) with its test, and the stranger read's list (.github/stranger_read.py) with its test. Translations are skipped too.
 SKIP = {"tests/test_us_spelling.py", "tests/test_tricks.py",
-        ".github/copy_desk.py", "tests/test_copy_desk.py"}
+        ".github/copy_desk.py", "tests/test_copy_desk.py", ".github/stranger_read.py", "tests/test_stranger_read.py"}
 SKIP_DIRS = {".git", "bite_proof", "node_modules", "build", "dist", ".venv", "venv", "__pycache__", ".pytest_cache", "i18n"}
 
 
