@@ -1,0 +1,38 @@
+name: contributor-scout
+
+# Once a week, counts which programming languages the people who star or fork bite, trawl and past-forever work in,
+# so the starter shelf knows which kinds of starter issues to write (.github/contributor_scout.py). It never contacts
+# anyone and writes no names, only totals like {"week": "2026-12-14", "people": 57, "languages": {"Python": 41}}.
+# The result goes to the job summary and to contributor_scout.json on the `scout` branch, not to main.
+# Fixed rules, no AI, no keys: only this workflow's own token. Stop it by setting the repository variable
+# CONTRIBUTOR_SCOUT_OFF to true.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, so a manual run can't overlap the weekly one.
+concurrency:
+  group: contributor-scout
+  cancel-in-progress: false
+
+jobs:
+  scout:
+    if: github.repository_owner == 'connabyss' && vars.CONTRIBUTOR_SCOUT_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write       # the one file on the scout branch (never main)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: main  # always main's copy of the script
+          sparse-checkout: .github/contributor_scout.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CONTRIBUTOR_SCOUT_OFF: ${{ vars.CONTRIBUTOR_SCOUT_OFF }}
+        run: python3 .github/contributor_scout.py
