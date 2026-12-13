@@ -71,6 +71,19 @@ def test_the_mcp_registry_listing_matches_the_package():
     assert "<!-- mcp-name: io.github.connabyss/bite -->" in (KIT / "README.md").read_text(encoding="utf-8")
 
 
+def test_the_agent_directory_files_match_the_release():
+    # Plugin directories (github/awesome-copilot's external-plugin form, the Grok Build directory) read plugin.json,
+    # mcp.json and .mcp.json straight from the repo (12-13), so a release that forgets plugin.json shows an old version.
+    import json
+    import re
+    version = re.search(r'^version = "(.+)"$', (KIT / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
+    plugin = json.loads((KIT / "plugin.json").read_text(encoding="utf-8"))
+    assert plugin["name"] == "bite-check" and plugin["version"] == version and plugin["license"] == "MIT"
+    for name in ("mcp.json", ".mcp.json"):
+        server = json.loads((KIT / name).read_text(encoding="utf-8"))["mcpServers"]["bite"]
+        assert [server["command"], *server["args"]] == ["uvx", "bite-check", "mcp"], name  # same as server.json
+
+
 def test_the_registry_step_runs_only_after_pypi_and_checks_versions_first():
     pub = (WF / "publish.yml").read_text(encoding="utf-8")
     assert "mcp-registry:\n    needs: publish" in pub

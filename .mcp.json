@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "bite": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "bite-check",
+        "mcp"
+      ]
+    }
+  }
+}

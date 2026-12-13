@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "bite-check",
+  "version": "1.0.13",
+  "description": "Checks whether a coding AI's \"fixed\" is actually true: takes the change back out of a copy of your project and reruns your tests. If they still pass, no test guards the fix. Free, no API key.",
+  "author": {
+    "name": "connabyss",
+    "url": "https://github.com/connabyss"
+  },
+  "homepage": "https://github.com/connabyss/bite",
+  "repository": "https://github.com/connabyss/bite",
+  "license": "MIT",
+  "keywords": [
+    "testing",
+    "regression-testing",
+    "code-review",
+    "coding-agents",
+    "mcp",
+    "pytest"
+  ]
+}
