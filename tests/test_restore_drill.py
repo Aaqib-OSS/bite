@@ -154,9 +154,9 @@ def test_the_restore_is_a_clone_then_a_bundle_check_then_a_full_fsck(tmp_path, m
     only(monkeypatch, bite=([], TESTS_PASS))
     seen, real = [], rd.run
 
-    def spy(cmd, cwd=None, until=None):
+    def spy(cmd, cwd=None, until=None, env=None):
         seen.append(cmd[:4])
-        return real(cmd, cwd=cwd, until=until)
+        return real(cmd, cwd=cwd, until=until, env=env)
 
     monkeypatch.setattr(rd, "run", spy)
     assert drill(tmp_path / "b") == 0
@@ -171,10 +171,10 @@ def test_a_bundle_that_fails_its_check_or_a_copy_that_fails_fsck_is_a_failure(tm
     only(monkeypatch, bite=([], [sys.executable, "-c", f"open({str(ran)!r}, 'w')"]))
     real = rd.run
 
-    def run(cmd, cwd=None, until=None):
+    def run(cmd, cwd=None, until=None, env=None):
         if step in cmd:
             raise rd.DrillError(f"git {step} found a problem")
-        return real(cmd, cwd=cwd, until=until)
+        return real(cmd, cwd=cwd, until=until, env=env)
 
     monkeypatch.setattr(rd, "run", run)
     assert drill(tmp_path / "b") == 1
@@ -349,6 +349,69 @@ def test_the_job_summary_gets_the_report_when_github_asks_for_one(tmp_path, monk
 def test_the_python_of_a_scratch_environment_is_where_venv_puts_it(tmp_path):
     expected = "Scripts/python.exe" if os.name == "nt" else "bin/python"
     assert rd.venv_python(tmp_path / "v") == tmp_path / "v" / expected
+
+
+def test_a_bare_python_in_the_venv_environment_is_the_venv_one(tmp_path):
+    venv = tmp_path / "stand-in-venv"
+    scripts = rd.venv_python(venv).parent
+    scripts.mkdir(parents=True)
+    if os.name == "nt":
+        (scripts / "python.cmd").write_text("@echo stand-in\n", encoding="utf-8")
+    else:
+        (scripts / "python").write_text("#!/bin/sh\necho stand-in\n", encoding="utf-8")
+        (scripts / "python").chmod(0o755)
+    env = rd.venv_environment(venv)
+    assert env["VIRTUAL_ENV"] == str(venv)
+    # a child process that starts `python` by name, the way bite's tests/test_hang.py does, gets the stand-in
+    ask = "import subprocess; print(subprocess.run(['python'], capture_output=True, text=True, shell=(__import__('os').name == 'nt')).stdout.strip())"
+    assert rd.run([sys.executable, "-c", ask], env=env).strip() == "stand-in"
+    assert rd.run(["python"], env=env).strip() == "stand-in"  # and so does the drill's own lookup
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows looks next to the running python.exe before PATH, and the drill "
+                    "runs on Linux")
+def test_a_python_repos_tests_start_the_venv_python_by_its_bare_name(tmp_path, monkeypatch):
+    put_bundle(tmp_path / "b", "bite")
+    # passes only when a bare `python` or `python3` started from the tests is the venv's own Python (on GitHub's
+    # runner bite's tests found /usr/bin/python3, which has no pytest)
+    same = ("import subprocess, sys; inner = [subprocess.run([name, '-c', 'import sys; print(sys.prefix)'], "
+            "capture_output=True, text=True).stdout.strip() for name in ('python', 'python3')]; "
+            "sys.exit(0 if inner == [sys.prefix, sys.prefix] else 1)")
+    only(monkeypatch, bite=([], [rd.PY, "-c", same]))
+    assert drill(tmp_path / "b") == 0
+
+
+def test_npm_test_keeps_its_path_and_gets_no_venv(tmp_path, monkeypatch):
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)  # set when these tests run in an active venv, as in the drill itself
+    put_bundle(tmp_path / "b", "past-forever")
+    seen, real = [], rd.run
+
+    def spy(cmd, cwd=None, until=None, env=None):
+        seen.append(env)
+        return real(cmd, cwd=cwd, until=until, env=env)
+
+    monkeypatch.setattr(rd, "run", spy)
+    only(monkeypatch, **{"past-forever": ([], TESTS_PASS)})
+    assert drill(tmp_path / "b") == 0
+    tests_env = seen[-1]
+    assert tests_env["PATH"] == os.environ["PATH"] and "VIRTUAL_ENV" not in tests_env
+
+
+@pytest.mark.parametrize("python_repo", [True, False])
+def test_a_restored_repos_code_cant_write_into_the_job(tmp_path, monkeypatch, python_repo):
+    put_bundle(tmp_path / "b", "bite")
+    files = {name: tmp_path / f"{name}.txt" for name in rd.RUNNER_FILES}
+    for name, path in files.items():
+        path.write_text("", encoding="utf-8")
+        monkeypatch.setenv(name, str(path))
+    # what bite's robot tests did on the first real run: append to every job file they are handed
+    writes = ("import os, sys; [open(os.environ[n], 'a').write('from the repo') for n in "
+              f"{list(rd.RUNNER_FILES)!r} if n in os.environ]")
+    only(monkeypatch, bite=([], [rd.PY if python_repo else sys.executable, "-c", writes]))
+    assert drill(tmp_path / "b") == 0
+    for path in files.values():
+        assert "from the repo" not in path.read_text(encoding="utf-8")
+    assert "Restore drill," in files["GITHUB_STEP_SUMMARY"].read_text(encoding="utf-8")  # the drill's own report still is
 
 
 def test_the_manifest_backup_bundles_writes_is_the_one_the_drill_reads(tmp_path):

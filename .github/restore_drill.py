@@ -56,20 +56,22 @@ class DrillError(Exception):
     """One repo failed the drill. The message says where and why, in plain words."""
 
 
-def run(cmd, cwd=None, until=None):
+def run(cmd, cwd=None, until=None, env=None):
     """Run one command and return its output. A non-zero exit, a missing program or the deadline (a
     time.monotonic() value) is a DrillError. On a timeout the whole process group is stopped, so test runners that
-    started helpers don't keep running."""
+    started helpers don't keep running. env, when given, is the whole environment, and its PATH is also where the
+    program is looked up."""
     timeout = None
     if until is not None:
         timeout = until - time.monotonic()
         if timeout <= 0:
             raise DrillError("it ran out of time")
-    program = shutil.which(cmd[0])  # on Windows npm is npm.cmd, which Popen doesn't find by the name npm
+    # on Windows npm is npm.cmd, which Popen doesn't find by the name npm
+    program = shutil.which(cmd[0], path=None if env is None else env.get("PATH"))
     if program is None:
         raise DrillError(f"{cmd[0]} isn't installed here")
-    proc = subprocess.Popen([program, *cmd[1:]], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            errors="replace", start_new_session=(os.name != "nt"))
+    proc = subprocess.Popen([program, *cmd[1:]], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, errors="replace", start_new_session=(os.name != "nt"))
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -89,6 +91,28 @@ def run(cmd, cwd=None, until=None):
 
 def venv_python(venv):
     return Path(venv) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+# Files GitHub Actions gives a step to write into the job: its summary, its outputs and the environment of later
+# steps. The restored repos' own code must not write there (bite's robot tests otherwise add lines to the drill's
+# summary), so their commands run without them.
+RUNNER_FILES = ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE")
+
+
+def repo_environment():
+    """The environment a restored repo's commands run with: this one, minus the job's own files."""
+    return {key: value for key, value in os.environ.items() if key not in RUNNER_FILES}
+
+
+def venv_environment(venv):
+    """The environment an activated venv gives: its own scripts folder first on PATH and VIRTUAL_ENV set. A repo's
+    tests that start a bare `python -m pytest` (bite's tests/test_hang.py does) then get the venv's Python, with the
+    test tools in it, not whatever Python the runner has."""
+    env = repo_environment()
+    env.pop("PYTHONHOME", None)
+    env["VIRTUAL_ENV"] = str(venv)
+    env["PATH"] = str(venv_python(venv).parent) + os.pathsep + env.get("PATH", "")
+    return env
 
 
 def newest_bundle(folder, name):
@@ -149,16 +173,18 @@ def drill_repo(name, spec, folder, scratch, manifest, today):
     if got != want:
         raise DrillError(f"the manifest says {want[0]} branches and {want[1]} tags, the restore has {got[0]} and {got[1]}")
     commands = spec["setup"] + [spec["test"]]
+    env = repo_environment()  # npm test keeps the PATH it has
     if any(PY in command for command in commands):
-        python = venv_python(Path(scratch) / f"{name}-venv")
+        venv = Path(scratch) / f"{name}-venv"
+        python, env = venv_python(venv), venv_environment(venv)
         try:
-            run([sys.executable, "-m", "venv", str(Path(scratch) / f"{name}-venv")], until=until)
+            run([sys.executable, "-m", "venv", str(venv)], until=until)
         except DrillError as err:
             raise DrillError(f"making a scratch Python environment: {err}") from None
     for at, command in enumerate(commands):
         command = [str(python) if part == PY else part for part in command]
         try:
-            run(command, cwd=repo, until=until)
+            run(command, cwd=repo, until=until, env=env)
         except DrillError as err:
             step = "its tests" if at == len(commands) - 1 else "setting it up for the tests"
             raise DrillError(f"{step}: {err}") from None
