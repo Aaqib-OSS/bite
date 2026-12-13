@@ -1,0 +1,57 @@
+name: restore-drill
+
+# Once a quarter, takes the newest stored weekly backup (the artifact "repo-backups" that backup-bundles.yml keeps),
+# brings bite, trawl and past-forever back from it into a scratch folder, checks each restored copy with git fsck and
+# runs that repo's own tests on it (.github/restore_drill.py). A backup nobody has restored is only a guess that it works.
+# Plainly: it tests the copy stored in bite's own Actions storage, so it shows the backup is usable, not that it would
+# survive losing the account. Fixed rules, no AI, no keys: the three repos are public, and the stored copy is read with
+# the run's own token. A run goes red when a bundle is missing, is more than 14 days old, doesn't restore to what the
+# manifest promised, or the repo's own tests fail on the restored copy. Stop it by setting the repository variable
+# RESTORE_DRILL_OFF to true.
+on:
+  schedule:
+    - cron: "23 5 2 1,4,7,10 *"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, so a manual run can't overlap the quarterly one.
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    if: github.repository_owner == 'connabyss' && vars.RESTORE_DRILL_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read  # to read the stored backup, which is an artifact of another workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the newest stored backup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only what backup-bundles.yml itself stored from main, on its schedule or by hand: a pull request's run could
+          # upload something else under the same name. A red run counts too, it keeps the repos it did save.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/backup-bundles.yml/runs?branch=main&per_page=100" \
+            --jq '.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch") | .id')
+          id=""
+          for run in $runs; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=repo-backups" \
+              --jq '[.artifacts[] | select(.expired | not)][0].id // empty')
+            if [ -n "$id" ]; then break; fi
+          done
+          if [ -z "$id" ]; then
+            echo "::error::No stored backup found: no artifact called repo-backups that hasn't expired. Has backup-bundles run in the last 28 days?"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > backups.zip
+          python3 -m zipfile -e backups.zip bundles
+      - env:
+          RESTORE_DRILL_OFF: ${{ vars.RESTORE_DRILL_OFF }}
+        run: python3 .github/restore_drill.py --bundles bundles
