@@ -17,6 +17,7 @@ GitHub that includes the commits of pull requests, but the restore check compare
 """
 import datetime as dt
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -90,16 +91,18 @@ def make_bundle(source, out_dir, day):
             raise BackupError(f"{name}: it has no branches, so there is nothing to back up")
         # --all takes every branch and tag, plus HEAD, so a plain git clone of the bundle checks out the default branch.
         # From GitHub it also takes the pull requests' commits (refs/pull/*), which the restore check doesn't compare.
+        # made and checked in the scratch folder, and moved into out_dir only once its restore matches, so a
+        # half-made or wrong bundle never sits where the upload picks files up
+        draft = Path(work) / target.name
         try:
-            git("bundle", "create", "--quiet", str(target), "--all", cwd=mirror)
-            git("bundle", "verify", "--quiet", str(target), cwd=mirror)
-            matches = restore_matches(target, found)
+            git("bundle", "create", "--quiet", str(draft), "--all", cwd=mirror)
+            git("bundle", "verify", "--quiet", str(draft), cwd=mirror)
+            matches = restore_matches(draft, found)
         except BackupError as err:
-            target.unlink(missing_ok=True)
             raise BackupError(f"{name}: the bundle couldn't be made or checked ({err}), so it was thrown away") from None
         if not matches:
-            target.unlink(missing_ok=True)
             raise BackupError(f"{name}: the bundle didn't restore to the same branches and tags, so it was thrown away")
+        shutil.move(str(draft), str(target))  # the scratch folder can be on another disk than out_dir
     return {
         "name": name,
         "file": target.name,
@@ -141,9 +144,11 @@ def main(argv=None):
     for source in sources:
         try:
             item = make_bundle(source, out_dir, day)
-        except BackupError as err:
-            failed.append(str(err))
-            print(f"NOT SAVED: {err}")
+        except Exception as err:  # noqa: BLE001 - one repo's surprise mustn't skip the others or the manifest
+            message = str(err) if isinstance(err, BackupError) else (
+                f"{short_name(source)}: something unexpected went wrong ({type(err).__name__}: {err})")
+            failed.append(message)
+            print(f"NOT SAVED: {message}")
             continue
         made.append(item)
         print(f"saved {item['file']}: {item['branches']} branches, {item['tags']} tags, restore checked")

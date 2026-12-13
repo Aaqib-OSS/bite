@@ -128,6 +128,22 @@ def test_a_bundle_that_fails_a_git_step_is_thrown_away_and_the_repo_is_named(tmp
     assert list((tmp_path / "out").glob("*.bundle")) == []
 
 
+def test_the_bundle_reaches_the_out_folder_only_after_its_restore_check(tmp_path, monkeypatch):
+    # a bundle still being made or checked must never sit where the upload picks files up
+    repo = make_repo(tmp_path / "bite")
+    out, real = tmp_path / "out", bb.restore_matches
+    seen = []
+
+    def check(bundle, expected):
+        seen.append((Path(bundle).parent == out.resolve(), sorted(p.name for p in out.iterdir())))
+        return real(bundle, expected)
+
+    monkeypatch.setattr(bb, "restore_matches", check)
+    bb.make_bundle(repo, out, DAY)
+    assert seen == [(False, [])]
+    assert [p.name for p in out.iterdir()] == ["bite-2026-12-20.bundle"]
+
+
 def test_the_restore_check_notices_a_missing_branch(tmp_path):
     repo = make_repo(tmp_path / "bite", branches=("main", "side"))
     bundle = tmp_path / "side-only.bundle"
@@ -168,6 +184,23 @@ def test_one_failure_turns_the_run_red_but_the_others_are_still_saved(tmp_path, 
     assert (tmp_path / "out" / "bite-2026-12-20.bundle").exists()
     text = (tmp_path / "out" / "MANIFEST.txt").read_text()
     assert "NOT SAVED, gone: couldn't read it" in text and "bite-2026-12-20.bundle" in text
+    assert "1 saved, 1 not saved." in capsys.readouterr().out
+
+
+def test_a_surprise_error_on_one_repo_still_saves_the_others_and_the_manifest(tmp_path, monkeypatch, capsys):
+    good = make_repo(tmp_path / "bite")
+    real = bb.make_bundle
+
+    def flaky(source, out_dir, day):
+        if bb.short_name(source) == "odd":
+            raise OSError("disk hiccup")
+        return real(source, out_dir, day)
+
+    monkeypatch.setattr(bb, "make_bundle", flaky)
+    assert bb.main(["--out", str(tmp_path / "out"), "connabyss/odd", str(good)]) == 1
+    assert (tmp_path / "out" / "bite-2026-12-20.bundle").exists()
+    text = (tmp_path / "out" / "MANIFEST.txt").read_text()
+    assert "NOT SAVED, odd: something unexpected went wrong (OSError: disk hiccup)" in text
     assert "1 saved, 1 not saved." in capsys.readouterr().out
 
 
