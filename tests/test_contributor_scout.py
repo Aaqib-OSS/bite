@@ -363,3 +363,66 @@ def test_a_failed_read_says_which_path_broke(monkeypatch, capsys):
 def test_the_workflow_hands_the_script_a_read_only_app_token():
     assert "permission-metadata: read" in FLOW and "repositories: bite,trawl,past-forever" in FLOW
     assert "SCOUT_READ_TOKEN: ${{ steps.app.outputs.token }}" in FLOW
+
+
+def refused(*a, **k):
+    raise subprocess.CalledProcessError(1, a[0], stderr="gh: Resource not accessible by integration (HTTP 403)")
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body.encode("utf-8")
+
+
+def test_a_read_github_refuses_to_an_app_token_is_asked_again_with_no_token(monkeypatch):
+    # second run, 2026-12-13: the app token got 403 "not accessible by integration" on bite's own stargazers
+    monkeypatch.setattr(cs.subprocess, "run", refused)
+    asked = []
+
+    def urlopen(req, timeout=None):
+        asked.append((req.full_url, req.get_header("Authorization")))
+        return FakeResponse('[{"login": "alice", "type": "User"}]')
+    monkeypatch.setattr(cs.urllib.request, "urlopen", urlopen)
+    assert cs.gh("repos/connabyss/bite/stargazers?per_page=100&page=1") == [{"login": "alice", "type": "User"}]
+    assert asked == [("https://api.github.com/repos/connabyss/bite/stargazers?per_page=100&page=1", None)]
+
+
+def test_a_refused_write_is_never_retried_without_a_token(monkeypatch):
+    monkeypatch.setattr(cs.subprocess, "run", refused)
+    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda *a, **k: pytest.fail("a write must not go out tokenless"))
+    with pytest.raises(subprocess.CalledProcessError):
+        cs.gh("-X", "PUT", "repos/connabyss/bite/contents/x", data={"a": 1})
+    with pytest.raises(subprocess.CalledProcessError):
+        cs.gh("repos/connabyss/bite/git/refs", data={"a": 1})
+
+
+def test_other_errors_are_not_retried_without_a_token(monkeypatch):
+    def outage(*a, **k):
+        raise subprocess.CalledProcessError(1, a[0], stderr="gh: Server Error (HTTP 502)")
+    monkeypatch.setattr(cs.subprocess, "run", outage)
+    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda *a, **k: pytest.fail("only a refusal is retried"))
+    with pytest.raises(subprocess.CalledProcessError):
+        cs.gh("repos/connabyss/bite/stargazers")
+
+
+def test_a_tokenless_404_still_means_gone_and_other_failures_still_name_the_path(monkeypatch):
+    monkeypatch.setattr(cs.subprocess, "run", refused)
+
+    def urlopen(req, timeout=None):
+        code = 404 if "gone" in req.full_url else 403
+        raise cs.urllib.error.HTTPError(req.full_url, code, "nope", {}, None)
+    monkeypatch.setattr(cs.urllib.request, "urlopen", urlopen)
+    assert cs.gh_or_none("users/gone/repos") is None
+    with pytest.raises(subprocess.CalledProcessError) as err:
+        cs.gh("repos/connabyss/bite/stargazers")
+    assert "HTTP 403" in err.value.stderr
+    assert cs.what_failed(err.value).endswith("(reading repos/connabyss/bite/stargazers)")

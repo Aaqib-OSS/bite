@@ -23,6 +23,8 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 FAMILY = ("connabyss/bite", "connabyss/trawl", "connabyss/past-forever")
 BRANCH = "scout"
@@ -42,9 +44,35 @@ def gh(*args, data=None):
     read_token = os.environ.get("SCOUT_READ_TOKEN", "").strip()
     if read_token and data is None and "-X" not in args:
         env = {**os.environ, "GH_TOKEN": read_token}
-    out = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, env=env,
-                         capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    try:
+        out = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, env=env,
+                             capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    except subprocess.CalledProcessError as err:
+        # GitHub won't list stargazers to an app or workflow token at all ("Resource not accessible by integration",
+        # second run, 2026-12-13), though anyone may read them without one. So a refused read is asked again with no
+        # token. Writes never are.
+        if data is None and "-X" not in args and NOT_FOR_APPS in (err.stderr or ""):
+            return public_get(args[0])
+        raise
     return json.loads(out) if out.strip() else None
+
+
+NOT_FOR_APPS = "Resource not accessible by integration"
+
+
+def public_get(path):
+    """A read with no token, for public data GitHub won't give an app token. A failure is raised the same way a gh
+    failure is (with "HTTP <code>" in it), so a 404 still means "not there" and anything else still writes nothing."""
+    req = urllib.request.Request(f"https://api.github.com/{path}", headers={
+        "Accept": "application/vnd.github+json", "User-Agent": "contributor-scout"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        raise subprocess.CalledProcessError(1, ["gh", "api", path], stderr=f"public read: HTTP {err.code} {err.reason}")
+    except OSError as err:
+        raise subprocess.CalledProcessError(1, ["gh", "api", path], stderr=f"public read: {err}")
+    return json.loads(body) if body.strip() else None
 
 
 def what_failed(err):

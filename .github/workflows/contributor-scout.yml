@@ -30,6 +30,7 @@ jobs:
     steps:
       # read-only token for the three repos' stars and forks: this workflow's own token can't read the other two
       # (403 on the first run). The bots app is installed on all three; metadata read is all it asks for.
+      # Stargazers are refused to every app token, this one included, so the script reads those with no token.
       - id: app
         if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
