@@ -346,7 +346,7 @@ def test_without_a_read_token_reads_use_the_default_token(monkeypatch):
     assert seen == [None]
 
 
-def test_a_failed_read_says_which_path_broke(monkeypatch, capsys):
+def test_a_failed_read_says_which_path_broke(monkeypatch, capsys, no_skips):
     monkeypatch.delenv("CONTRIBUTOR_SCOUT_OFF", raising=False)
     monkeypatch.setenv("GITHUB_REPOSITORY", "connabyss/bite")
     monkeypatch.setattr(cs.sys, "argv", ["contributor_scout.py"])
@@ -357,7 +357,8 @@ def test_a_failed_read_says_which_path_broke(monkeypatch, capsys):
     monkeypatch.setattr(cs, "gh", run)
     assert cs.main() == 1
     out = capsys.readouterr().out
-    assert "HTTP 403" in out and "reading repos/connabyss/bite/stargazers" in out
+    # a refused star list is skipped (forkers are counted instead), so the fork list is the read that breaks here
+    assert "HTTP 403" in out and "reading repos/connabyss/bite/forks" in out
 
 
 def test_the_workflow_hands_the_script_a_read_only_app_token():
@@ -365,64 +366,52 @@ def test_the_workflow_hands_the_script_a_read_only_app_token():
     assert "SCOUT_READ_TOKEN: ${{ steps.app.outputs.token }}" in FLOW
 
 
-def refused(*a, **k):
-    raise subprocess.CalledProcessError(1, a[0], stderr="gh: Resource not accessible by integration (HTTP 403)")
+
+def refused_stars(answers):
+    def pages(path):
+        if path.endswith("/stargazers"):
+            raise subprocess.CalledProcessError(1, ["gh", "api", path],
+                                                stderr="gh: Resource not accessible by integration (HTTP 403)")
+        return answers[path]
+    return pages
 
 
-class FakeResponse:
-    def __init__(self, body):
-        self.body = body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def read(self):
-        return self.body.encode("utf-8")
+@pytest.fixture
+def no_skips(monkeypatch):
+    monkeypatch.setattr(cs, "STARS_SKIPPED", set())
 
 
-def test_a_read_github_refuses_to_an_app_token_is_asked_again_with_no_token(monkeypatch):
-    # second run, 2026-12-13: the app token got 403 "not accessible by integration" on bite's own stargazers
-    monkeypatch.setattr(cs.subprocess, "run", refused)
-    asked = []
-
-    def urlopen(req, timeout=None):
-        asked.append((req.full_url, req.get_header("Authorization")))
-        return FakeResponse('[{"login": "alice", "type": "User"}]')
-    monkeypatch.setattr(cs.urllib.request, "urlopen", urlopen)
-    assert cs.gh("repos/connabyss/bite/stargazers?per_page=100&page=1") == [{"login": "alice", "type": "User"}]
-    assert asked == [("https://api.github.com/repos/connabyss/bite/stargazers?per_page=100&page=1", None)]
+def test_a_refused_star_list_counts_the_forkers_and_says_so(monkeypatch, no_skips):
+    # runs 49144923590 and 49151515425, 2026-12-13: GitHub refused bite's star list to the app token and to no token
+    forks = [{"owner": {"login": "alice", "type": "User"}}, {"owner": {"login": "acme", "type": "Organization"}}]
+    monkeypatch.setattr(cs, "pages", refused_stars({"repos/connabyss/bite/forks": forks}))
+    assert cs.who_starred_or_forked("connabyss/bite") == {"alice"}
+    result = cs.build(dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc), [["Python"]])
+    assert result["stars_skipped"] is True
+    assert "people who forked" in cs.summary(result)
 
 
-def test_a_refused_write_is_never_retried_without_a_token(monkeypatch):
-    monkeypatch.setattr(cs.subprocess, "run", refused)
-    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda *a, **k: pytest.fail("a write must not go out tokenless"))
+def test_a_run_whose_stars_were_read_says_nothing_about_skipping(no_skips):
+    result = cs.build(dt.datetime(2026, 12, 13, tzinfo=dt.timezone.utc), [["Python"]])
+    assert "stars_skipped" not in result
+    assert "forked" not in cs.summary(result)
+
+
+def test_other_star_list_errors_still_write_nothing(monkeypatch, no_skips):
+    def pages(path):
+        raise subprocess.CalledProcessError(1, ["gh", "api", path], stderr="gh: Server Error (HTTP 502)")
+    monkeypatch.setattr(cs, "pages", pages)
     with pytest.raises(subprocess.CalledProcessError):
-        cs.gh("-X", "PUT", "repos/connabyss/bite/contents/x", data={"a": 1})
+        cs.who_starred_or_forked("connabyss/bite")
+    assert cs.STARS_SKIPPED == set()
+
+
+def test_a_refused_fork_list_is_not_skipped(monkeypatch, no_skips):
+    def pages(path):
+        if path.endswith("/stargazers"):
+            return []
+        raise subprocess.CalledProcessError(1, ["gh", "api", path],
+                                            stderr="gh: Resource not accessible by integration (HTTP 403)")
+    monkeypatch.setattr(cs, "pages", pages)
     with pytest.raises(subprocess.CalledProcessError):
-        cs.gh("repos/connabyss/bite/git/refs", data={"a": 1})
-
-
-def test_other_errors_are_not_retried_without_a_token(monkeypatch):
-    def outage(*a, **k):
-        raise subprocess.CalledProcessError(1, a[0], stderr="gh: Server Error (HTTP 502)")
-    monkeypatch.setattr(cs.subprocess, "run", outage)
-    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda *a, **k: pytest.fail("only a refusal is retried"))
-    with pytest.raises(subprocess.CalledProcessError):
-        cs.gh("repos/connabyss/bite/stargazers")
-
-
-def test_a_tokenless_404_still_means_gone_and_other_failures_still_name_the_path(monkeypatch):
-    monkeypatch.setattr(cs.subprocess, "run", refused)
-
-    def urlopen(req, timeout=None):
-        code = 404 if "gone" in req.full_url else 403
-        raise cs.urllib.error.HTTPError(req.full_url, code, "nope", {}, None)
-    monkeypatch.setattr(cs.urllib.request, "urlopen", urlopen)
-    assert cs.gh_or_none("users/gone/repos") is None
-    with pytest.raises(subprocess.CalledProcessError) as err:
-        cs.gh("repos/connabyss/bite/stargazers")
-    assert "HTTP 403" in err.value.stderr
-    assert cs.what_failed(err.value).endswith("(reading repos/connabyss/bite/stargazers)")
+        cs.who_starred_or_forked("connabyss/bite")

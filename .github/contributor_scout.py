@@ -7,6 +7,8 @@ What it counts: every person who starred or forked one of the three repos, once,
 Bots and organizations are skipped. A person counts once for each of the (up to three) languages their own public
 repos use most, forks left out. Someone with no public repo that has a language is left out of the count entirely,
 there is no "unknown" bucket. So the language totals add up to more than "people".
+GitHub won't show who starred to an app or workflow token, so when it refuses the star list the run counts the
+people who forked and the result says "stars_skipped": true.
 
 Where the result goes: the job summary, and one file, contributor_scout.json, on the `scout` branch of the repo the
 workflow runs in (a branch of its own, so a weekly run adds nothing to main's history). The starter shelf can read it
@@ -23,13 +25,12 @@ import json
 import os
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 
 FAMILY = ("connabyss/bite", "connabyss/trawl", "connabyss/past-forever")
 BRANCH = "scout"
 FILE = "contributor_scout.json"
 TOP_LANGUAGES = 3     # a person counts for the languages their repos use most, at most this many
+STARS_SKIPPED = set()  # repos whose star list GitHub refused this run (see NOT_FOR_APPS)
 MAX_PEOPLE = 600      # one run stays well under the token's hourly request limit; past this the result says "partial"
 
 
@@ -44,35 +45,15 @@ def gh(*args, data=None):
     read_token = os.environ.get("SCOUT_READ_TOKEN", "").strip()
     if read_token and data is None and "-X" not in args:
         env = {**os.environ, "GH_TOKEN": read_token}
-    try:
-        out = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, env=env,
-                             capture_output=True, text=True, encoding="utf-8", check=True).stdout
-    except subprocess.CalledProcessError as err:
-        # GitHub won't list stargazers to an app or workflow token at all ("Resource not accessible by integration",
-        # second run, 2026-12-13), though anyone may read them without one. So a refused read is asked again with no
-        # token. Writes never are.
-        if data is None and "-X" not in args and NOT_FOR_APPS in (err.stderr or ""):
-            return public_get(args[0])
-        raise
+    out = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, env=env,
+                         capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return json.loads(out) if out.strip() else None
 
 
+# GitHub lists stargazers only to a person's own token: an app or workflow token gets this 403 (runs 49136964110 and
+# 49144923590, 2026-12-13) and no token gets 401 (run 49151515425). This workflow has no person's token, so when the
+# star list is refused the run counts forkers only and says so, instead of failing every week.
 NOT_FOR_APPS = "Resource not accessible by integration"
-
-
-def public_get(path):
-    """A read with no token, for public data GitHub won't give an app token. A failure is raised the same way a gh
-    failure is (with "HTTP <code>" in it), so a 404 still means "not there" and anything else still writes nothing."""
-    req = urllib.request.Request(f"https://api.github.com/{path}", headers={
-        "Accept": "application/vnd.github+json", "User-Agent": "contributor-scout"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            body = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as err:
-        raise subprocess.CalledProcessError(1, ["gh", "api", path], stderr=f"public read: HTTP {err.code} {err.reason}")
-    except OSError as err:
-        raise subprocess.CalledProcessError(1, ["gh", "api", path], stderr=f"public read: {err}")
-    return json.loads(body) if body.strip() else None
 
 
 def what_failed(err):
@@ -114,9 +95,14 @@ def is_person(user):
 def who_starred_or_forked(repo):
     """Logins of the people who starred or forked repo."""
     found = set()
-    for star in pages(f"repos/{repo}/stargazers"):
-        if is_person(star):
-            found.add(star["login"])
+    try:
+        for star in pages(f"repos/{repo}/stargazers"):
+            if is_person(star):
+                found.add(star["login"])
+    except subprocess.CalledProcessError as err:
+        if NOT_FOR_APPS not in (err.stderr or ""):
+            raise
+        STARS_SKIPPED.add(repo)
     for fork in pages(f"repos/{repo}/forks"):
         if is_person(fork.get("owner")):
             found.add(fork["owner"]["login"])
@@ -148,6 +134,8 @@ def build(now, per_person, partial=False):
     result = {"week": monday(now), "people": people, "languages": languages}
     if partial:
         result["partial"] = True
+    if STARS_SKIPPED:
+        result["stars_skipped"] = True
     return result
 
 
@@ -155,6 +143,8 @@ def summary(result):
     lines = [f"Contributor scout, week of {result['week']}: {result['people']} people with a public language."]
     if result.get("partial"):
         lines.append(f"(Only the first {MAX_PEOPLE} people were looked at this week.)")
+    if result.get("stars_skipped"):
+        lines.append("(GitHub doesn't show who starred to this workflow's token, so these are the people who forked.)")
     lines += [f"- {lang}: {n}" for lang, n in result["languages"].items()] or ["Nothing to count yet."]
     return "\n".join(lines) + "\n"
 
