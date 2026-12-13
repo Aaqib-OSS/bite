@@ -358,7 +358,8 @@ JOBS = {
     "GREETER": "welcome.yml welcome-keeper.yml doorbell.yml bot.yml clerk:label clerk:teammate clerk:trawl_teammate",
     "CHECKS": "tests.yml test.yml codeql.yml scorecard.yml ship-gate.yml dependabot-auto-merge.yml links.yml "
               "fuzz.yml self-check.yml bite.yml readme-smoke.yml flaky-hunter.yml room-phone.yml lessons.yml "
-              "tech-debt-scout.yml license-check.yml github:dependabot-updates github:update-graph github:codeql",
+              "tech-debt-scout.yml license-check.yml backup-bundles.yml github:dependabot-updates "
+              "github:update-graph github:codeql",
     "DOCS": "docs-keeper.yml copy-desk.yml findability.yml stranger-sweep.yml desk.yml clerk:explain_back",
     "PAGES": "pages.yml playground.yml speed.yml fresh-catch.yml demos.yml rosetta.yml census.yml siege.yml art.yml "
              "fan-radar.yml insights.yml refresh.yml room.yml wall.yml company.yml repairs.yml sitemap.yml "
