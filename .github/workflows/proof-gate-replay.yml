@@ -54,6 +54,8 @@ jobs:
         run: |
           python3 _pg/.github/proof_gate.py find "$PR" findings.json
           python3 _pg/.github/proof_gate.py post findings.json none.json replay
+          # the findings with their tests, whole, in the log too (artifact downloads aren't reachable everywhere)
+          echo "::group::findings.json"; cat findings.json; echo "::endgroup::"
       - name: Keep the findings for scoring
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

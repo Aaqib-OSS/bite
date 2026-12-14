@@ -42,7 +42,10 @@ SKIP_FILES = re.compile(r"(^|/)(package-lock\.json|yarn\.lock|poetry\.lock|uv\.l
 
 GROQ_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
 # OpenRouter's free list changes often: these first if it still has them, then its other big free models
-OPENROUTER_PREFS = ["openai/gpt-oss-120b:free", "qwen/qwen3-coder:free", "deepseek/deepseek-chat-v3.1:free"]
+# 12-14: the free list changes; these answered real-size diffs. Anything else listed is tried after them (never a
+# model without ":free", and never one too small to hold a diff part).
+OPENROUTER_PREFS = ["meta/muse-ember-1.1:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free",
+                    "openai/gpt-oss-120b:free", "qwen/qwen3-coder:free"]
 
 # ---------- small helpers ----------
 
@@ -166,11 +169,12 @@ def openrouter_models(key: str) -> list[str]:
     free = {m.get("id"): m.get("context_length") or 0 for m in listed if free_only(str(m.get("id")))}
     chosen = [m for m in OPENROUTER_PREFS if m in free]
     chosen += sorted((m for m in free if m not in chosen and free[m] >= 64000), key=lambda m: -free[m])
-    print(f"OpenRouter: {len(free)} free models listed, trying {chosen[:4]}")
+    print(f"OpenRouter: {len(free)} free models listed ({', '.join(f'{m} {free[m] // 1000}K' for m in sorted(free))}), "
+          f"trying {chosen[:4]}")
     return chosen[:4]
 
 
-def ask(system: str, user: str, max_tokens=3000, env=os.environ, _cache={}, skip=()) -> tuple[str, str]:
+def ask(system: str, user: str, max_tokens=16000, env=os.environ, _cache={}, skip=()) -> tuple[str, str]:
     """Answer text and the 'model on provider' that gave it. Tries every provider and model (but those in skip, as
     "model on provider"); NoModel if none."""
     errors = []
@@ -182,16 +186,27 @@ def ask(system: str, user: str, max_tokens=3000, env=os.environ, _cache={}, skip
                 continue
             body = {"model": model, "max_tokens": max_tokens, "temperature": 0.1,
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+            # 12-14 replays: free thinking models spent the whole budget thinking about a big diff and answered with
+            # nothing. Ask them to think briefly, and leave room for the answer.
+            if name == "OpenRouter":
+                body["reasoning"] = {"effort": "low", "exclude": True}
+            elif "gpt-oss" in model:  # Groq takes it only for gpt-oss
+                body["reasoning_effort"] = "low"
             for attempt in range(4):
                 try:
                     r = http("POST", f"{base}/chat/completions", key, body, timeout=180)
-                    text = ((r or {}).get("choices") or [{}])[0].get("message", {}).get("content") or ""
+                    choice = ((r or {}).get("choices") or [{}])[0]
+                    text = choice.get("message", {}).get("content") or ""
                     if text.strip():
                         return text, f"{model} on {name}"
-                    errors.append(f"{name} {model}: empty answer")
+                    errors.append(f"{name} {model}: empty answer (finish: {choice.get('finish_reason')})")
                     break
                 except urllib.error.HTTPError as e:
-                    errors.append(f"{name} {model}: HTTP {e.code}")
+                    try:
+                        said = e.read().decode("utf-8", "replace")[:160]
+                    except Exception:  # noqa: BLE001
+                        said = ""
+                    errors.append(f"{name} {model}: HTTP {e.code} {said}".rstrip())
                     if e.code == 429 and attempt < 3:  # a minute's token allowance refills in under a minute
                         wait = e.headers.get("retry-after") if e.headers else None
                         time.sleep(min(65, float(wait)) if wait and wait.replace(".", "").isdigit() else 30)
@@ -460,7 +475,7 @@ def fair_check(found: dict, proofs: list) -> list:
         f = found["findings"][p["n"] - 1]
         try:
             text, _ = ask(FAIR_SYSTEM, f"Finding: {f['claim']}\n\nTest:\n{f['test']}\n\nOutput on the pull "
-                                       f"request:\n{p.get('head_out', '')[-1500:]}", max_tokens=800)
+                                       f"request:\n{p.get('head_out', '')[-1500:]}", max_tokens=4000)
             ans = parse_json(text)
         except NoModel:
             ans = None

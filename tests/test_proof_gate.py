@@ -431,6 +431,34 @@ def test_a_part_left_unread_is_reported_even_beside_findings():
     assert pg.render(found, proofs, True, "u", "Python")[1] == 0  # practice never blocks
     assert pg.render(FOUND, proofs, False, "u", "Python")[1] == 0  # no error, no proof: no block
 
+def test_thinking_models_are_asked_to_think_briefly_and_an_empty_answer_says_why(monkeypatch):
+    sent = []
+
+    def fake_http(method, url, token=None, body=None, accept="application/json", timeout=60):
+        if url.endswith("/models"):
+            return {"data": [{"id": "a/think:free", "context_length": 128000}]}
+        sent.append(body)
+        return {"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}
+    monkeypatch.setattr(pg, "http", fake_http)
+    import pytest
+    with pytest.raises(pg.NoModel) as e:
+        pg.ask("s", "u", env={"OPENROUTER_API_KEY": "k"}, _cache={})
+    assert sent[0]["reasoning"] == {"effort": "low", "exclude": True} and sent[0]["max_tokens"] >= 16000
+    assert "finish: length" in str(e.value)
+
+def test_the_free_models_that_answer_real_diffs_go_first(monkeypatch):
+    listed = [{"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "context_length": 1000000},
+              {"id": "scaledown/toolcall:free", "context_length": 1000000},
+              {"id": "google/gemma-4-31b-it:free", "context_length": 262000},
+              {"id": "meta/muse-ember-1.1:free", "context_length": 1048000},
+              {"id": "paid/model", "context_length": 2000000}]
+    monkeypatch.setattr(pg, "http", lambda *a, **k: {"data": listed})
+    got = pg.openrouter_models("k")
+    # 12-14: the picks that answered come first; a tool-call-only model with a big window waits behind them
+    assert got[:3] == ["meta/muse-ember-1.1:free", "nvidia/nemotron-3-ultra-550b-a55b:free",
+                       "google/gemma-4-31b-it:free"]
+    assert "paid/model" not in got
+
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))
