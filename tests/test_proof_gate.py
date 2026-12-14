@@ -506,9 +506,9 @@ def test_no_fork_job_ever_holds_a_secret_and_the_forks_code():
     for name, job in fork.items():
         refs = [r.strip() for r in re.findall(r"(?m)^\s+ref:(.*)$", job)]
         checkouts = job.count("actions/checkout@")
-        # main's script at main, main's settings at the base commit or the default branch: never the fork's commit
+        # main's script at main, the settings at the base branch's own tip (no ref): never the fork's commit
         assert checkouts and len(refs) <= checkouts, name
-        assert all(r in ("main", "${{ github.event.pull_request.base.sha }}") for r in refs), (name, refs)
+        assert all(r == "main" for r in refs), (name, refs)
         assert job.count("persist-credentials: false") == checkouts and "refs/pull" not in job
     assert "pull_request_target" in fork["find"] and "head.repo.full_name != github.repository" in fork["find"]
     assert "github.event_name == 'workflow_run'" in fork["post"]
@@ -517,6 +517,18 @@ def test_no_fork_job_ever_holds_a_secret_and_the_forks_code():
     wait = jobs_of("proof-gate.yml")["fork-findings"]
     assert "permissions:\n      actions: read\n    steps:" in wait and "secrets." not in wait and ": write" not in wait
     assert "pull_request_target" in wait  # only main's own find job's upload counts
+
+
+def test_no_privileged_workflow_checks_out_a_ref_from_the_event():
+    # Scorecard's Dangerous-Workflow check scores 0/10 for any checkout ref taken from the event in a
+    # pull_request_target or workflow_run workflow, even the safe base commit (bite issue: findability report)
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        on = re.search(r"(?ms)^(?:on|\"on\"|'on'):(.*?)^\S", text + "\nend")
+        if not on or not re.search(r"\b(pull_request_target|workflow_run)\b", on.group(1)):
+            continue
+        bad = re.findall(r"(?m)^\s+ref:.*github\.event\.(?:pull_request|workflow_run)\b.*$", text)
+        assert not bad, (path.name, bad)
 
 
 def fork_found(sha="abc1234", test="def test_x():\n    assert 0\n"):

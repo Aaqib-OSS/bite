@@ -56,10 +56,10 @@ jobs:
           sparse-checkout: .github/proof_gate.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # no ref: under pull_request_target the default checkout is the base branch's own tip (trusted), never the fork.
+      # Naming a pull_request ref here, even the base one, scores 0 on Scorecard's Dangerous-Workflow check.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          repository: ${{ github.repository }}
-          ref: ${{ github.event.pull_request.base.sha }}
           path: _base
           sparse-checkout: |
             .github/proof-gate.json
