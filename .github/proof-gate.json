@@ -1,0 +1,9 @@
+{
+  "_why": "Settings for Proof Gate (.github/proof_gate.py): how a finding's test is set up and run on this repo. Read from the base branch for the review and from the pull request for the test run.",
+  "language": "Python (pytest)",
+  "rules_file": "AGENTS.md",
+  "setup": "python -m pip install -q --require-hashes -r .github/requirements/test.txt && python -m pip install -q --no-deps -e .",
+  "test_file": "tests/test_proof_gate_{n}.py",
+  "test_cmd": "python -m pytest -q -p no:cacheprovider {file}",
+  "skip": ["^docs/.*\\.(svg|png|gif)$", "^evidence/"]
+}

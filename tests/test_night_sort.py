@@ -1715,3 +1715,109 @@ def test_muted_night_shift_sends_no_nudge_and_no_review_ask_on_outside_prs():
     cfg = {**CFG, "ping_issue": {"repo": REPO, "number": 380}, "outside_comments": False}
     assert so.nudge(cfg, st, NOW, print, lambda r: gh, "connabyss", lambda: False, OpenPRs()) == []
     assert gh.calls == []
+
+
+# ---------------------------------------------------------------- Proof Gate as the reviewer (CH's plan 12-13)
+
+PG = {**CFG, "reviewer": "proof_gate"}
+
+
+def gate_run(conclusion="success", status="completed", name="Proof Gate", id=1):
+    return {"id": id, "name": name, "status": status, "conclusion": conclusion}
+
+
+def test_proof_gate_state_reads_its_own_check_run_and_never_counts_a_skip_as_a_review():
+    assert so.proof_gate_state([{"name": "tests", "status": "completed", "conclusion": "success"}]) is None
+    assert so.proof_gate_state([gate_run(status="in_progress", conclusion=None)]) == "waiting"
+    assert so.proof_gate_state([gate_run("success")]) == "reviewed"
+    assert so.proof_gate_state([gate_run("failure")]) == "reviewed"
+    for c in ("skipped", "neutral", "cancelled"):
+        assert so.proof_gate_state([gate_run(c)]) == "skipped"
+    # a reused workflow's run carries its caller's job name in front; the newest run wins
+    assert so.proof_gate_state([gate_run("skipped", name="proof-gate / Proof Gate", id=1),
+                                gate_run("success", name="proof-gate / Proof Gate", id=2)]) == "reviewed"
+    assert so.proof_gate_state([gate_run("success", name="Not Proof Gate stuff")]) is None
+
+
+def test_until_the_switch_coderabbit_stays_the_reviewer():
+    f = facts(coderabbit=False, proof_gate="reviewed")
+    assert so.sort(f, CFG)["bucket"] == "wait"
+    assert "CodeRabbit" in so.sort(f, CFG)["why"]
+
+
+@pytest.mark.parametrize("state, bucket", [(None, "wait"), ("waiting", "wait"), ("skipped", "hold"),
+                                           ("reviewed", "merge")])
+def test_after_the_switch_only_a_finished_proof_gate_review_lets_ours_merge(state, bucket):
+    v = so.sort(facts(coderabbit=False, proof_gate=state), PG)
+    assert v["bucket"] == bucket
+    if bucket == "hold":
+        assert v["needs"] == "claude" and "skipped" in v["why"]
+    # CodeRabbit's review alone no longer counts
+    assert so.sort(facts(coderabbit=True, proof_gate=state), PG)["bucket"] == bucket
+
+
+def test_an_outside_pr_waits_for_proof_gate_too():
+    f = facts(author="someone", ours=False, coderabbit=True, proof_gate="waiting")
+    assert so.sort(f, PG)["bucket"] == "wait"
+    f["proof_gate"] = "reviewed"
+    assert so.sort(f, PG)["why"] == "outside contributor, all green: ready for its review"
+
+
+@pytest.mark.parametrize("name", ["Proof Gate", "proof-gate / Proof Gate"])
+def test_a_red_proof_gate_with_a_proven_bug_goes_to_whoever_wrote_it(name):
+    v = so.sort(facts(checks=("red", [name]), proof_gate="reviewed", proof_gate_bugs=2), PG)
+    assert (v["bucket"], v["needs"], v["fix"]) == ("hold", "claude", None) and "proved 2 bugs" in v["why"]
+    v = so.sort(facts(author="someone", ours=False, checks=("red", [name]), proof_gate="reviewed",
+                      proof_gate_bugs=1), PG)
+    assert v["needs"] == "author" and "proved 1 bug:" in v["why"]
+
+
+def test_a_red_proof_gate_with_no_proven_bug_is_never_blamed_on_the_contributor():
+    for bugs in (None, 0):
+        v = so.sort(facts(author="someone", ours=False, checks=("red", ["Proof Gate"]), proof_gate="reviewed",
+                          proof_gate_bugs=bugs), PG)
+        assert v["needs"] == "claude" and "couldn't review" in v["why"]
+    # not a test check the sandbox could fix either
+    v = so.sort(facts(checks=("red", ["Proof Gate"]), proof_gate="reviewed"), PG)
+    assert v["fix"] is None and v["bucket"] == "hold"
+
+
+def test_proof_gate_bugs_reads_only_its_own_bot_comment():
+    mark = so.PROOF_GATE_MARK
+    assert so.proof_gate_bugs([]) is None
+    assert so.proof_gate_bugs([{"user": {"type": "Bot"}, "body": f"{mark}\n**2 proven bugs** · read by x"}]) == 2
+    assert so.proof_gate_bugs([{"user": {"type": "Bot"}, "body": f"{mark}\n**1 proven bug** · x"}]) == 1
+    assert so.proof_gate_bugs([{"user": {"type": "Bot"}, "body": f"{mark}\n**No proven bugs** · x"}]) == 0
+    assert so.proof_gate_bugs([{"user": {"type": "Bot"}, "body": f"{mark}\nCouldn't reach a reviewer"}]) is None
+    # a person pasting its text proves nothing
+    assert so.proof_gate_bugs([{"user": {"type": "User", "login": "x"}, "body": f"{mark}\n**5 proven bugs**"}]) is None
+
+
+def test_a_whole_pass_after_the_switch_merges_only_once_proof_gate_has_reviewed_the_head():
+    gh = GH({1: pr(1)})
+    runs = [{"id": 1, "name": "t", "status": "completed", "conclusion": "success"}]
+    gh.get = lambda path, old=gh.get: ({"total_count": len(runs), "check_runs": list(runs)}
+                                       if "/check-runs" in path else old(path))
+    sort_pass(gh, cfg={"reviewer": "proof_gate"})
+    assert not [c for c in gh.calls if c[0] == "PUT"]  # no Proof Gate check yet: it waits
+    runs.append({"id": 2, "name": "proof-gate / Proof Gate", "status": "completed", "conclusion": "skipped"})
+    sort_pass(gh, cfg={"reviewer": "proof_gate"})
+    assert not [c for c in gh.calls if c[0] == "PUT"]  # a skipped review is not a green light
+    runs.append({"id": 3, "name": "proof-gate / Proof Gate", "status": "completed", "conclusion": "success"})
+    sort_pass(gh, cfg={"reviewer": "proof_gate"})
+    assert [c[1] for c in gh.calls if c[0] == "PUT"] == [f"/repos/{REPO}/pulls/1/merge"]
+
+
+def test_a_proven_count_from_an_older_run_never_pins_on_a_newer_red():
+    mark = so.PROOF_GATE_MARK
+    old = {"user": {"type": "Bot"}, "body": f"{mark}\n**2 proven bugs** · x\n[This run](https://github.com/o/r/actions/runs/111) · y"}
+    assert so.proof_gate_bugs([old], "111") == 2
+    assert so.proof_gate_bugs([old], "222") is None  # the head's red run is another one: unknown
+    runs = [{"id": 5, "name": "proof-gate / Proof Gate", "details_url": "https://github.com/o/r/actions/runs/222/job/9"},
+            {"id": 4, "name": "Proof Gate", "details_url": "https://github.com/o/r/actions/runs/111/job/8"},
+            {"id": 6, "name": "tests", "details_url": "https://github.com/o/r/actions/runs/333/job/7"}]
+    assert so.proof_gate_run(runs) == "222" and so.proof_gate_run([]) is None
+    # unknown count on a red Proof Gate: ours to rerun, never the contributor's
+    v = so.sort(facts(author="someone", ours=False, checks=("red", ["Proof Gate"]), proof_gate="reviewed",
+                      proof_gate_bugs=so.proof_gate_bugs([old], "222")), PG)
+    assert v["needs"] == "claude"

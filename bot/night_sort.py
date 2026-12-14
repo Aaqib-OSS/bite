@@ -8,7 +8,8 @@ at every open pull request on night_sort_repos and puts each one in one bucket:
 - fix: one of our own pull requests that a machine can fix: CodeRabbit left an exact ```suggestion block on an open
   thread, a lint check is red, a test check is red, or it's behind main. night_fix.py tries the fix in a sandbox
   and pushes it only if the full test suite passes there. The tests judge, never the model.
-- wait: CI is still running, or CodeRabbit hasn't reviewed it yet. Nothing to do but wait.
+- wait: CI is still running, or the reviewer (CodeRabbit, or Proof Gate once cfg["reviewer"] is "proof_gate")
+  hasn't reviewed the head yet. Nothing to do but wait.
 - hold: anything a person must decide, with the reason: a draft, a hold label, files only CH may OK (.github/,
   CLAUDE.md, .coderabbit.yaml, releases/, a version bump), a real merge conflict, a red check no machine can fix,
   an open review comment with no exact suggestion, or an outside contributor's pull request (merged only after a
@@ -88,6 +89,9 @@ ACTS = (("site repo", "Merge or close it yourself (a merge deploys)"), ("labeled
         ("needs CH's OK", "OK it in your own words"), ("that's a release", "Plan the release"),
         ("first CI run", "Approve its first CI run"))
 SITE_REPOS = ("connabyss/connabyss.github.io",)
+# Proof Gate (bite .github/workflows/proof-gate.yml), our own reviewer. Its comment's header counts proven bugs.
+PROOF_GATE_MARK = "<!-- proof-gate -->"
+PROOF_GATE_BUGS = re.compile(r"\*\*(\d+) proven bugs?\*\*")
 ISSUE_PAGES = 10  # 1,000 open issues and PRs per repo
 
 
@@ -130,6 +134,82 @@ def check_state(runs, total, statuses=()):
     red = sorted({r.get("name", "?") for r in runs if r.get("conclusion") not in GREEN}
                  | {s.get("context", "?") for s in statuses if s.get("state") != "success"})
     return ("red", red) if red else ("green", [])
+
+
+def proof_gate_state(runs):
+    """Proof Gate's verdict on a commit, from its check run: None (it hasn't started, or this repo has none),
+    "waiting", "reviewed" (it finished: green, or red on a proven bug or no reachable model) or "skipped".
+
+    A reused workflow's check run is named "<caller job> / Proof Gate", so the name only has to end with it. The
+    newest run wins (a re-run). "skipped", "neutral" and "cancelled" are not a review: a skipped review must never
+    read as a green light (CH 12-12)."""
+    mine = [r for r in runs if (r.get("name") or "") == "Proof Gate" or (r.get("name") or "").endswith("/ Proof Gate")]
+    if not mine:
+        return None
+    last = max(mine, key=lambda r: int(r.get("id") or 0))
+    if last.get("status") != "completed":
+        return "waiting"
+    return "reviewed" if last.get("conclusion") in ("success", "failure") else "skipped"
+
+
+def proof_gate_run(runs):
+    """The Actions run id behind the newest Proof Gate check run (from its details_url), or None."""
+    mine = [r for r in runs if is_proof_gate(r.get("name") or "")]
+    if not mine:
+        return None
+    m = re.search(r"/actions/runs/(\d+)", max(mine, key=lambda r: int(r.get("id") or 0)).get("details_url") or "")
+    return m.group(1) if m else None
+
+
+def proof_gate_bugs(comments, run=None):
+    """Proven bugs in Proof Gate's own comment (a bot's, with its mark): a number, or None when there's no comment or
+    it says it couldn't reach a reviewer. Its practice runs post nothing, so this is None until it's live.
+
+    With run (the Actions run id of the head's Proof Gate check), only a comment that links that same run counts: a
+    count left over from an older run must never be pinned on a newer red (CodeRabbit on bite 471)."""
+    for c in reversed(comments):
+        body = c.get("body") or ""
+        if PROOF_GATE_MARK in body and ((c.get("user") or {}).get("type") == "Bot"
+                                        or ((c.get("user") or {}).get("login") or "").endswith("[bot]")):
+            if run and f"/actions/runs/{run})" not in body:
+                return None  # its newest comment is about another run: unknown, not that run's count
+            if "**No proven bugs**" in body:
+                return 0
+            m = PROOF_GATE_BUGS.search(body)
+            return int(m.group(1)) if m else None
+    return None
+
+
+def is_proof_gate(name):
+    return name == "Proof Gate" or name.endswith("/ Proof Gate")
+
+
+def review_wait(f, cfg):
+    """None when the head commit has had its review, else (bucket, why, needs). The reviewer is CodeRabbit until
+    cfg["reviewer"] is "proof_gate" (the switch, CH's plan 12-13): then only Proof Gate's finished check counts."""
+    if cfg.get("reviewer") != "proof_gate":
+        if f["coderabbit"]:
+            return None
+        return ("wait", "waiting for CodeRabbit to review the newest commit" if f.get("stale_review")
+                else "waiting for CodeRabbit's review", None)
+    state = f.get("proof_gate")
+    if state == "reviewed":
+        return None
+    if state == "skipped":
+        return ("hold", "Proof Gate skipped this commit, so nothing reviewed it", "claude")
+    return ("wait", "waiting for Proof Gate to review the newest commit", None)
+
+
+def proof_gate_red(f, red):
+    """Proof Gate is the red check: (why, needs). A proven bug is the author's to fix on an outside PR; a red with no
+    proven bug (no model reached, or a broken run) is ours, never the contributor's."""
+    if not any(is_proof_gate(n) for n in red):
+        return None
+    bugs = f.get("proof_gate_bugs")
+    if bugs:
+        return (f"Proof Gate proved {bugs} bug{'s' if bugs > 1 else ''}: see its comment",
+                "claude" if f["ours"] else "author")
+    return ("Proof Gate is red without a proven bug (it couldn't review): rerun it", "claude")
 
 
 def asked_for_changes(reviews):
@@ -226,12 +306,15 @@ def sort(f, cfg, now=None):
             return out("hold", "first-time contributor: GitHub waits for a maintainer to approve the first CI run",
                        needs="ch", kind="ci")
         if state == "red":
+            gate = proof_gate_red(f, red)
+            if gate:
+                return out("hold", f"outside contributor: {gate[0]}", needs=gate[1])
             return out("hold", f"outside contributor: {red[0]} is red", needs="author")
         if state == "waiting":
             return out("wait", "CI still running")
-        if not f["coderabbit"]:
-            return out("wait", "waiting for CodeRabbit to review the newest commit" if f.get("stale_review")
-                       else "waiting for CodeRabbit's review")
+        waiting = review_wait(f, cfg)
+        if waiting:
+            return out(waiting[0], waiting[1], needs=waiting[2])
         if f["threads"]:
             return out("hold", "outside contributor: an open review comment", needs="author")
         if notes:
@@ -243,14 +326,17 @@ def sort(f, cfg, now=None):
     if f["suggestions"]:
         return out("fix", "CodeRabbit left an exact suggestion", "suggest")
     if state == "red":
+        gate = proof_gate_red(f, red)
+        if gate:
+            return out("hold", gate[0], needs=gate[1])
         if all(LINT.search(n) for n in red):
             return out("fix", f"{red[0]} is red", "lint")
         if f["ours"] and any(TEST.search(n) for n in red) and f.get("testable"):
             return out("fix", f"{red[0]} is red", "test")
         return out("hold", f"{red[0]} is red", needs="claude")
-    if not f["coderabbit"]:
-        return out("wait", "waiting for CodeRabbit to review the newest commit" if f.get("stale_review")
-                   else "waiting for CodeRabbit's review")
+    waiting = review_wait(f, cfg)
+    if waiting:
+        return out(waiting[0], waiting[1], needs=waiting[2])
     if f["threads"]:
         return out("hold", "an open review comment with no exact suggestion", needs="claude")
     if notes:
@@ -350,7 +436,8 @@ def facts(gh, repo, p, owner, never, testable, notes_fix=False):
             "author": (full.get("user") or {}).get("login", ""), "never": repo.lower() in never,
             "draft": bool(full.get("draft")), "labels": [x.get("name", "") for x in full.get("labels") or []],
             "files": gh.pages(f"/repos/{repo}/pulls/{pr}/files", 30), "mergeable_state": full.get("mergeable_state"),
-            "checks": check_state(runs, total, statuses), "coderabbit": coderabbit, "threads": threads, "suggestions": sugs,
+            "checks": check_state(runs, total, statuses), "coderabbit": coderabbit,
+            "proof_gate": proof_gate_state(runs), "proof_gate_bugs": proof_gate_bugs(talk, proof_gate_run(runs)), "threads": threads, "suggestions": sugs,
             "behind": behind, "ours": is_ours, "stale_review": stale, "branch": (full.get("head") or {}).get("ref", ""), "base": base,
             "testable": testable, "default_branch": default, "changes_requested": asked_for_changes(reviews),
             # a review list read to its 1,000 cap may hide an unanswered note: never read that as "none"

@@ -1,0 +1,188 @@
+name: Proof Gate
+
+# Our own pull request reviewer (.github/proof_gate.py, docs/proof-gate.md). A free model finds bugs, a job with no
+# secrets proves each one with a test, and a finding only blocks if its test fails on the pull request and passes
+# on the base. trawl and Past Forever call this same file (`uses: connabyss/bite/.github/workflows/proof-gate.yml@main`).
+#
+# mode: "shadow" (practice: writes only to the run summary, never comments or blocks) or "enforce" (a fair, proven, new bug fails the check).
+# Replaying an old pull request is its own workflow, proof-gate-replay.yml, which never runs pull request code.
+# Models, free only: Groq (GROQ_API_KEY) or OpenRouter's ":free" models (OPENROUTER_API_KEY). With neither, the
+# check says it couldn't review: never green.
+# Off switch, per repo: set the repository variable PROOF_GATE_OFF to true.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: shadow
+    secrets:
+      GROQ_API_KEY:
+        required: false
+      OPENROUTER_API_KEY:   # free models only: proof_gate.py never calls an id without ":free"
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: proof-gate-${{ github.repository }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  REPO: ${{ github.repository }}
+  PR: ${{ github.event.pull_request.number }}
+  # bite's own same-repo pull requests test their own copy of the script; everyone else reads bite main's
+  SCRIPT_REF: ${{ github.repository == 'connabyss/bite' && github.event.pull_request.head.repo.full_name == 'connabyss/bite' && github.event.pull_request.head.sha || 'main' }}
+
+jobs:
+  find:
+    # A fork's pull request gets no secrets, so no model could read it: skipped, and a skip is never a pass (the night
+    # shift holds a PR whose Proof Gate skipped). A trusted stage for forks is the next step (docs/proof-gate.md).
+    if: >-
+      vars.PROOF_GATE_OFF != 'true' && !(github.event.pull_request.draft) &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: connabyss/bite
+          ref: ${{ env.SCRIPT_REF }}
+          path: _pg
+          sparse-checkout: .github/proof_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # the rules and settings come from the base branch, never from the pull request being judged
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.REPO }}
+          ref: ${{ github.event.pull_request.base.sha || '' }}
+          path: _base
+          sparse-checkout: |
+            .github/proof-gate.json
+            AGENTS.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read the diff and look for bugs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PROOF_GATE_REPO: ${{ env.REPO }}
+          PROOF_GATE_CONFIG_ROOT: _base
+          # the commit this run was started for: the prove job tests this same commit, even if a push lands meanwhile
+          PROOF_GATE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 _pg/.github/proof_gate.py find "$PR" findings.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: proof-gate-findings
+          path: findings.json
+          retention-days: 7
+
+  prove:
+    needs: find
+    # Only on a pull request event, where the run's cache belongs to that pull request. Anything started from main
+    # (a manual run) shares main's cache, so pull request code there could poison what main's workflows read
+    # (CodeQL, 12-13 on bite PR 471). That's why replays live in proof-gate-replay.yml and never run tests.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # runs the pull request's code and the model's tests: no secrets, no write token
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: connabyss/bite
+          ref: ${{ env.SCRIPT_REF }}
+          path: _pg
+          sparse-checkout: .github/proof_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.REPO }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: proof-gate-findings
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+      - name: Set up the pull request and the base, each in its own environment
+        run: |
+          base=$(python3 -c "import json;print(json.load(open('findings.json'))['base'])")
+          git -C head worktree add ../base "$base"
+          # each tree gets its own venv (PATH-first while its tests run), so an editable install or node_modules in
+          # one can't leak into the other, and a base that won't set up reads as "nothing to compare", never proof
+          for tree in head base; do
+            python3 -m venv "$tree/.proof-gate-venv"
+            # a base from before Proof Gate has no settings file: it gets the same setup as the pull request
+            setup=$(python3 -c "import json,pathlib;p=pathlib.Path('$tree/.github/proof-gate.json');p=p if p.exists() else pathlib.Path('head/.github/proof-gate.json');print(json.loads(p.read_text()).get('setup','') if p.exists() else '')")
+            if [ -n "$setup" ]; then
+              (cd "$tree" && PATH="$PWD/.proof-gate-venv/bin:$PATH" VIRTUAL_ENV="$PWD/.proof-gate-venv" bash -c "$setup") \
+                || echo "setup failed in $tree: its test runs will show it"
+            fi
+          done
+      - name: Run each finding's test
+        run: python3 _pg/.github/proof_gate.py prove findings.json head base proofs.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: proof-gate-proofs
+          path: proofs.json
+          retention-days: 7
+
+  post:
+    name: Proof Gate
+    needs: [find, prove]
+    if: always() && needs.find.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write  # the one comment, edited in place
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: connabyss/bite
+          ref: ${{ env.SCRIPT_REF }}
+          path: _pg
+          sparse-checkout: .github/proof_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.REPO }}
+          ref: ${{ github.event.pull_request.base.sha || '' }}
+          path: _base
+          sparse-checkout: .github/proof-gate.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: proof-gate-*
+          merge-multiple: true
+      - name: Check each proof is fair, then comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PROOF_GATE_REPO: ${{ env.REPO }}
+          PROOF_GATE_CONFIG_ROOT: _base
+          MODE: ${{ inputs.mode || 'shadow' }}
+        run: |
+          if [ ! -f findings.json ]; then
+            echo '{"pr": '"$PR"', "findings": [], "models": [], "error": "the find step did not finish"}' > findings.json
+          fi
+          python3 _pg/.github/proof_gate.py post findings.json proofs.json "$MODE"

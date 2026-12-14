@@ -313,6 +313,15 @@ true` in that repo's `night_fix` entry (its own switch, off by default: review t
 the PC is a separate choice from `model_fix`), the local model gets each finding's "prompt to fix" (as untrusted
 text) and the same edit limits as a test fix; the full suite judges, then CodeRabbit reviews the new commit.
 
+**Proof Gate as the reviewer.** `"reviewer": "proof_gate"` in night_clerk.json swaps CodeRabbit for Proof Gate,
+our own reviewer ([docs/proof-gate.md](../docs/proof-gate.md)); left out, the reviewer stays CodeRabbit. After the
+swap a PR is reviewed only when Proof Gate's check run on the head commit finished (green, or red). It waits while
+that check is missing or running, and holds for Claude when it was skipped or cancelled: a skipped review is never a
+green light. A red Proof Gate with proven bugs in its comment goes to whoever wrote the PR (the author on an outside
+PR); a red one with no proven bug means it couldn't review, so it's ours to rerun and never the contributor's.
+Unproven hunches never hold anything. Flip it only when Proof Gate runs with `mode: enforce`: in practice mode it
+posts nothing and never goes red.
+
 **Quiet window**: a PR waits `quiet_minutes` (20) after its head is first seen (or its commit date, whichever is
 later), since a commit can be pushed days after it was made. Commit statuses are read through the app's token, or
 GitHub's public API when the token may not read them; a status list it can't read to the end is never green.

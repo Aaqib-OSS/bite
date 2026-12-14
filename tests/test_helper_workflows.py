@@ -9,10 +9,15 @@ FLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 
 def test_no_workflow_spends_a_paid_ai_key():
     # 12-09, CH: "switch any api we possibly can to the free models". Nothing in Actions may call a paid AI.
+    # One exception (12-13): Proof Gate may hold an OpenRouter key, because .github/proof_gate.py only ever calls
+    # OpenRouter models whose id ends in ":free" (tests/test_proof_gate.py checks that), so it can't spend money.
+    free_only = {"proof-gate.yml", "proof-gate-replay.yml"}
     for w in sorted(FLOWS.glob("*.yml")):
         text = w.read_text(encoding="utf-8")
         for paid in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "anthropics/claude-code-action",
                      "claude-agent-sdk"):
+            if paid == "OPENROUTER_API_KEY" and w.name in free_only:
+                continue
             assert paid not in text, (w.name, paid)
     assert not (FLOWS / "claude.yml").exists()
 

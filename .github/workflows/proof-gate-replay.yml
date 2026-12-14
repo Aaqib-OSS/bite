@@ -1,0 +1,62 @@
+name: Proof Gate replay
+
+# Run Proof Gate's review on an old pull request (any repo) to compare it with an earlier reviewer: Actions >
+# Proof Gate replay > Run workflow. It reads the diff and lists findings with their tests in the run's summary.
+# It never checks out or runs pull request code and never comments: a manual run shares main's cache, so running a
+# pull request's code here could poison what main's own workflows read.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Repository (owner/name) of the pull request"
+        default: connabyss/bite
+      pr:
+        description: "Pull request number"
+        required: true
+      head:
+        description: "Commit to review (optional): the one an earlier reviewer saw. Empty = the PR's last commit"
+        default: ""
+
+permissions: {}
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: .github/proof_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: _pg
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ inputs.repo }}
+          path: _base
+          sparse-checkout: |
+            .github/proof-gate.json
+            AGENTS.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read the diff, list findings (no pull request code runs)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PROOF_GATE_REPO: ${{ inputs.repo }}
+          PROOF_GATE_CONFIG_ROOT: _base
+          PR: ${{ inputs.pr }}
+          PROOF_GATE_HEAD: ${{ inputs.head }}
+        run: |
+          python3 _pg/.github/proof_gate.py find "$PR" findings.json
+          python3 _pg/.github/proof_gate.py post findings.json none.json replay
+      - name: Keep the findings for scoring
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: proof-gate-replay-${{ inputs.pr }}
+          path: findings.json
+          retention-days: 14
