@@ -67,11 +67,14 @@ def title(path, node, length):
     return f"Split {node.name}() in {path.as_posix()} ({length} lines)"
 
 
-def issue_body(path, node, length, repo):
+def issue_body(path, node, length, repo, sha=None):
+    """The line numbers are from the commit the scout read, so the link names that commit: a link to HEAD would
+    drift to other lines as soon as the file changes (12-14 robot text sweep: a link must land on what it says)."""
     start = node.lineno
     end = node.end_lineno or start
     rel_posix = path.as_posix()
-    link = f"https://github.com/{repo}/blob/HEAD/{rel_posix}#L{start}-L{end}"
+    at = sha or os.environ.get("GITHUB_SHA") or "main"
+    link = f"https://github.com/{repo}/blob/{at}/{rel_posix}#L{start}-L{end}"
     return (
         marker(path, node)
         + "\n"

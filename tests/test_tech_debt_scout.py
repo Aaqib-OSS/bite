@@ -71,7 +71,7 @@ def test_the_issue_says_where_it_is_and_how_to_start(tmp_path):
     (tmp_path / "bot" / "scout.py").write_text("def hunt():\n    a = 1\n    return a\n", encoding="utf-8")
     path, node, length = tds.longest_function(tmp_path)
 
-    body = tds.issue_body(path, node, length, "connabyss/bite")
+    body = tds.issue_body(path, node, length, "connabyss/bite", sha="HEAD")
 
     assert body.startswith(tds.marker(path, node))
     assert "https://github.com/connabyss/bite/blob/HEAD/bot/scout.py#L1-L3" in body
@@ -255,3 +255,13 @@ if __name__ == "__main__":
             for k, v in mp.env.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
             print("ok", name)
+
+
+def test_the_issue_links_the_exact_commit_the_line_numbers_came_from(tmp_path):
+    # a /blob/HEAD/ link drifts to other lines once the file changes, so "line N" stops being true
+    (tmp_path / "bot").mkdir()
+    (tmp_path / "bot" / "scout.py").write_text("def hunt():\n    a = 1\n    return a\n", encoding="utf-8")
+    path, node, length = tds.longest_function(tmp_path)
+    body = tds.issue_body(path, node, length, "connabyss/bite", sha="c" * 40)
+    assert "https://github.com/connabyss/bite/blob/" + "c" * 40 + "/bot/scout.py#L1-L3" in body
+    assert "/blob/HEAD/" not in body
