@@ -1,0 +1,63 @@
+{
+  "assets": [
+    {
+      "path": "assets/bite-avatar.png",
+      "source": "own work",
+      "license": "MIT"
+    },
+    {
+      "path": "assets/bite-catch-phone.svg",
+      "source": "own work",
+      "license": "MIT",
+      "note": "built by assets/make_catch_svg.py --phone"
+    },
+    {
+      "path": "assets/bite-catch.svg",
+      "source": "own work",
+      "license": "MIT",
+      "note": "built by assets/make_catch_svg.py"
+    },
+    {
+      "path": "assets/bite-demo-phone.svg",
+      "source": "own work",
+      "license": "MIT",
+      "note": "built by assets/make_demo_svg.py --phone"
+    },
+    {
+      "path": "assets/bite-demo.svg",
+      "source": "own work",
+      "license": "MIT",
+      "note": "built by assets/make_demo_svg.py"
+    },
+    {
+      "path": "assets/bite-header-dark.png",
+      "source": "own work",
+      "license": "MIT"
+    },
+    {
+      "path": "assets/bite-header-light.png",
+      "source": "own work",
+      "license": "MIT"
+    },
+    {
+      "path": "assets/bite-logo.svg",
+      "source": "own work",
+      "license": "MIT"
+    },
+    {
+      "path": "assets/social-preview.png",
+      "source": "own work",
+      "license": "MIT"
+    },
+    {
+      "path": "evidence/issue-202-score-card-comparison.svg",
+      "source": "own work",
+      "license": "MIT"
+    },
+    {
+      "path": "plugin/.claude-plugin/icon.png",
+      "source": "own work",
+      "license": "MIT"
+    }
+  ]
+}

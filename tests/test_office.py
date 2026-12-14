@@ -12,7 +12,7 @@ spec.loader.exec_module(office)
 ROBOTS_1212 = """
 bite.yml bot.yml codeql.yml copy-desk.yml dependabot-auto-merge.yml docs-keeper.yml doorbell.yml findability.yml
 front-desk.yml fuzz.yml links.yml publish.yml readme-smoke.yml release-drafter.yml room-issue.yml scorecard.yml
-self-check.yml ship-gate.yml stranger-sweep.yml tech-debt-scout.yml license-check.yml backup-bundles.yml restore-drill.yml contributor-scout.yml rival-watch.yml tests.yml welcome-keeper.yml welcome.yml
+self-check.yml ship-gate.yml stranger-sweep.yml tech-debt-scout.yml license-check.yml asset-librarian.yml backup-bundles.yml restore-drill.yml contributor-scout.yml rival-watch.yml tests.yml welcome-keeper.yml welcome.yml
 flaky-hunter.yml fresh-catch.yml pages.yml playground.yml release.yml speed.yml test.yml
 census.yml demos.yml rosetta.yml siege.yml sign.yml
 art.yml desk.yml fan-radar.yml heartbeat.yml insights.yml lessons.yml refresh.yml room.yml wall.yml watchdog.yml

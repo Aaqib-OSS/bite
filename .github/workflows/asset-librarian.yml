@@ -1,0 +1,29 @@
+name: asset-librarian
+
+# Checks that every picture, font and sound in the repo is on one list (.github/assets.json) with its source and
+# license, and that CREDITS.md, built from that list, is up to date (.github/asset_librarian.py). It only reads
+# the repo: no token, nothing written to GitHub. Fixed rules, no AI.
+# Stop it by setting the repository variable ASSET_LIBRARIAN_OFF to true. Built by mohamednabel91 (bite issue 365).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.repository_owner == 'connabyss' && vars.ASSET_LIBRARIAN_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - env:
+          ASSET_LIBRARIAN_OFF: ${{ vars.ASSET_LIBRARIAN_OFF }}
+        run: python .github/asset_librarian.py
