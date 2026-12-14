@@ -57,6 +57,8 @@ Claude login) and stops at `--budget`.
 
 - `live.py`: `bite live` checks the changes since the last commit; `--hook` is the Claude Code Stop hook in
   `plugin-live/`.
+- `hosts.py`: `bite live --setup codex|opencode|pi` adds the same check to Codex CLI (a Stop hook), OpenCode (a
+  plugin) and Pi (an extension); each one asks `bite live --hook`.
 - `bite_mcp.py`: an MCP server (JSON-RPC on stdin/stdout) with `check_fix` and `ask_bite`.
 - `ask.py`: `bite ask "..."` finds the commits a question means and runs the free check on them.
 - `action.yml`, `open_pr.py`, `publish_badge.py`: the GitHub Action, which runs the free check on a pull request,

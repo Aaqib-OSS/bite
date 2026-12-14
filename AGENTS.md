@@ -84,6 +84,8 @@ repos had none: on well-kept code, AI fix claims mostly hold, and Bite stays qui
 repo (`/plugin marketplace add connabyss/bite`, then `/plugin install bite-check@bite`) runs it each time you finish a turn
 that changed code: if no test notices your change, you're sent back once to add one that fails without it. Treat
 that as the person asking for the test. `/plugin install fixed-or-not@bite` adds the skill and `/bite`, which runs it on demand. No key needed.
+In OpenAI Codex CLI, OpenCode or Pi, `bite live --setup codex` (or `opencode`, `pi`) adds the same end-of-turn
+check (docs/live.md).
 
 ## Live, in any coding AI
 

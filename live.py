@@ -5,6 +5,8 @@ Bite live: checks a coding AI's "fixed" the moment it says it, before the person
     bite live --since REF check the changes since REF (a commit or branch) instead
     bite live --hook      Claude Code's Stop hook: reads the hook's JSON on stdin, answers in JSON on stdout
     bite live --no-mutate skip the small breaks in the changed lines (mutate = off in .bite.ini does it always)
+    bite live --setup codex|opencode|pi [--project]
+                          add the same end-of-turn check to OpenAI Codex CLI, OpenCode or Pi (see hosts.py)
 
 Exit codes: 0 a test noticed (or nothing to check), 1 no test noticed, 2 a usage error, 3 Bite couldn't check
 (no test command, the tests already fail, pytest missing...), so a hook or script never reads "couldn't" as a pass.
@@ -249,6 +251,10 @@ def turn_start(data: dict) -> float:
             continue
         if not isinstance(rec, dict):
             continue  # a line that's JSON but not a record ("x", 3, [...]) says nothing about who wrote
+        payload = rec.get("payload")
+        if rec.get("type") == "event_msg" and isinstance(payload, dict) and payload.get("type") == "task_started":
+            started = stamp(rec.get("timestamp"))  # Codex's transcript: the person started a turn
+            continue
         message = rec.get("message")
         if message is None:
             message = {}
@@ -267,6 +273,13 @@ def stamp(ts) -> float:
         return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
     except ValueError:
         return 0.0
+
+
+def again_tip(data: dict) -> str:
+    """How to check again: /bite is a Claude Code command; Codex (it sends a turn_id), OpenCode and Pi run bite live."""
+    if data.get("host") or "turn_id" in data:
+        return " Run bite live after adding a test to check again."
+    return " Run /bite after adding a test to check again."
 
 
 def hook(data: dict) -> dict:
@@ -295,7 +308,7 @@ def hook(data: dict) -> dict:
             sent[session] = key  # once per session and change: the next stop gets the warning instead
             out = {"decision": "block", "reason": send_back(r)}
         elif last.get("key") != key or not last.get("warned"):
-            out = {"systemMessage": say(r) + " Run /bite after adding a test to check again."}
+            out = {"systemMessage": say(r) + again_tip(data)}
             r["warned"] = True
     elif r["status"] == "guarded" and last.get("key") != key:
         out = {"systemMessage": say(r)}
@@ -306,6 +319,33 @@ def hook(data: dict) -> dict:
     return out
 
 
+def setup_cmd(argv: list) -> int:
+    import hosts
+    i = argv.index("--setup")
+    host = argv[i + 1].lower() if i + 1 < len(argv) else ""
+    extra = [a for j, a in enumerate(argv) if j not in (i, i + 1) and a != "--project"]
+    if extra:
+        print(f"Bite: --setup takes one coding AI and, if you like, --project; '{extra[0]}' isn't one of them.")
+        return 2
+    if host not in hosts.HOSTS:
+        print("Bite: --setup needs the coding AI after it: bite live --setup codex, opencode or pi. "
+              "(Claude Code: /plugin install bite-check@bite.)")
+        return 2
+    project = None
+    if "--project" in argv:
+        project = repo.repo_root(os.getcwd())
+        if project is None:
+            print("Bite: --project needs to run inside a git repository.")
+            return 2
+    try:
+        path, said = hosts.setup(host, project)
+    except (ValueError, OSError) as e:
+        print(f"Bite: {e}")
+        return 1
+    print(said)
+    return 0
+
+
 def main(argv: list) -> int:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
@@ -314,7 +354,7 @@ def main(argv: list) -> int:
     # ignored typo (e.g. --sinse) would otherwise run the check on the
     # wrong base while looking like it succeeded. Usage errors exit 2,
     # like the rest of the CLI (see recent.py).
-    known = {"--hook", "--since", "--no-mutate"}
+    known = {"--hook", "--since", "--no-mutate", "--setup", "--project"}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -324,10 +364,18 @@ def main(argv: list) -> int:
                 return 2
             i += 2
             continue
+        if arg == "--setup":
+            i += 2
+            continue
         if arg.startswith("-") and arg not in known:
             print(f"Bite: unknown option '{arg}'. Run bite live --help for the options.")
             return 2
         i += 1
+    if "--setup" in argv:
+        return setup_cmd(argv)
+    if "--project" in argv:
+        print("Bite: --project goes with --setup, like bite live --setup codex --project.")
+        return 2
     if "--hook" in argv:
         try:
             with contextlib.redirect_stdout(sys.stderr):  # stdout is for the hook's JSON only

@@ -59,6 +59,28 @@ Java, C# and Kotlin lines, with strings and comments left alone.
 Without the plugin, run `bite live` yourself after a change, or `bite live --hook` from any tool that runs a
 command when the AI stops (it reads Claude Code's Stop hook JSON).
 
+## The same end-of-turn check in Codex CLI, OpenCode and Pi
+
+One command adds it, with no API key, in the same way: when the AI finishes a turn that changed code, Bite takes
+the change back out of a copy and runs your tests. If none notice, the AI is sent back once to add a test that
+fails without its change; if it stops again without one, you get a warning (run `bite live` after adding a test to
+check again).
+
+| Coding AI | Command | What it adds |
+|---|---|---|
+| OpenAI Codex CLI | `bite live --setup codex` | a Stop hook in `~/.codex/hooks.json` (Codex's hooks take the same JSON as Claude Code's). Codex asks you to review a new hook once: trust it when Codex starts, or in `/hooks`. |
+| OpenCode (1.18.29+ or 2) | `bite live --setup opencode` | a plugin, `~/.config/opencode/plugins/bite.js`. Restart OpenCode. |
+| Pi 0.87.0+ | `bite live --setup pi` | an extension, `~/.pi/agent/extensions/bite.js` (it uses Pi's `agent_before_settle` event). Restart Pi. |
+
+Add `--project` to put it in this project only (`.codex/hooks.json`, `.opencode/plugins/bite.js`,
+`.pi/extensions/bite.js`), for example to commit it for your team. Codex and Pi load a project's own hooks and
+extensions only once you've trusted the project. Running the command again never adds a second hook. If Bite isn't
+installed, the plugin and the extension stay quiet and never get in the AI's way.
+
+How we checked: each one ran a real turn (Codex CLI 0.177.4, OpenCode 2.5.1 and 1.19.6, Pi 1.10.0) against a fake
+local model in a practice project with a change no test noticed. Each one sent the AI back with Bite's message
+once, then gave the warning. Gemini CLI isn't covered yet; use `bite mcp` there.
+
 ## Check the "fixed" live, in any coding AI
 
 `bite mcp` gives your coding AI the same free check as a tool it can call, `check_fix`, through MCP, the plug most

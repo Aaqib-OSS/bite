@@ -96,6 +96,7 @@ Once it's merged, you're credited by name in [CONTRIBUTORS.md](CONTRIBUTORS.md) 
 |---|---|
 | `recent.py` | the `bite` command: finds fix claims, the free pass, the report |
 | `live.py` | `bite live` and the Claude Code plugin's hook |
+| `hosts.py` | `bite live --setup`: the same hook for Codex CLI, OpenCode (a plugin) and Pi (an extension) |
 | `bite_mcp.py` | `bite mcp`, the live check as an MCP tool |
 | `bite.py` | the engine: settings, running tests, safe copies, the command filter for the paid step's worker |
 | `repo.py` | git and settings helpers |
