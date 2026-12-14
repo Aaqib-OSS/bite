@@ -5,6 +5,8 @@ import json
 import tempfile
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location(
     "welcome_keeper", Path(__file__).resolve().parent.parent / ".github" / "welcome_keeper.py")
 wk = importlib.util.module_from_spec(spec)
@@ -159,28 +161,55 @@ def test_outside_contributors_skip_the_owner_and_bots_and_read_deep():
     assert seen["limit"] >= 30
 
 
-def test_the_first_report_makes_its_label_then_the_issue():
-    calls = []
+def test_the_first_report_makes_its_label_then_the_issue_in_the_robot_room(monkeypatch):
+    # 12-14 sweep: the report is for the maintainer, so it lives in the private robot room, never the public repo
+    calls, public = [], []
+    room = wk.file_issue.ROOM
 
-    def fake_gh(*args, data=None):
+    def fake_room(*args, data=None):
         calls.append((args, data))
         if args[0].endswith("/labels"):
-            raise wk.subprocess.CalledProcessError(1, "gh", stderr="already_exists")
+            raise RuntimeError("already_exists")
         return {"number": 1} if data is not None else []
-    with _Swap(gh=fake_gh, pages=lambda path, limit=10: []):
+    monkeypatch.setattr(wk.file_issue, "room_gh", fake_room)
+    with _Swap(gh=lambda *a, **k: public.append(a), pages=lambda *a, **k: public.append(a) or []):
         wk.report("x/y", ["Discussion 1: https://x.io/gone (it answers 404)"], dry=False)
+    assert public == []                                                 # nothing read or written in the public repo
     calls[:] = [c for c in calls if "state=open" not in c[0][0]]   # the shared door reads the open issues first
     paths = [a[0] for a, _ in calls]
-    assert paths == ["repos/x/y/labels", "repos/x/y/issues"]          # label first; "already there" is fine
+    assert paths == [f"repos/{room}/labels", f"repos/{room}/issues"]  # label first; "already there" is fine
     assert calls[1][1]["labels"] == ["welcome-keeper"] and "assignees" not in calls[1][1]  # robots fix it, no ping
-    assert calls[1][1]["title"] == wk.REPORT_TITLE and "stale link" not in wk.REPORT_TITLE
+    assert calls[1][1]["title"] == wk.REPORT_TITLE + " (y)" and "stale link" not in wk.REPORT_TITLE
     assert "a post it wouldn't show" in calls[1][1]["body"]  # a post the keeper couldn't touch still shows old links
     assert ".github/workflows/welcome-keeper.yml" in calls[1][1]["body"]  # so the Machine Room sees it's covered
     assert "**Who this is for:** the maintainer." in calls[1][1]["body"]  # opened through .github/file_issue.py
+    assert wk.room_mark("x/y") in calls[1][1]["body"]
     calls.clear()
-    with _Swap(gh=fake_gh, pages=lambda path, limit=10: []):
-        wk.report("x/y", [], dry=False, unsure=True)
-    assert calls == []                                                  # nothing to close, nothing posted
+    wk.report("x/y", [], dry=False, unsure=True)
+    assert [c for c in calls if c[1] is not None] == []                 # nothing to close, nothing posted
+
+
+def test_each_repo_closes_only_its_own_report_in_the_room(monkeypatch):
+    calls = []
+    theirs = {"number": 4, "body": wk.REPORT_MARK + "\n" + wk.room_mark("x/other")}
+    mine = {"number": 5, "body": wk.REPORT_MARK + "\n" + wk.room_mark("x/y")}
+    monkeypatch.setattr(wk.file_issue, "room_gh",
+                        lambda *a, data=None: calls.append((a, data)) or ([theirs, mine] if data is None else {}))
+    wk.report("x/y", [], dry=False)
+    closed = [a[0] for a, d in calls if d and d.get("state") == "closed"]
+    assert closed == [f"repos/{wk.file_issue.ROOM}/issues/5"]
+
+
+def test_a_dry_run_touches_nothing_and_no_room_token_never_files_in_public(monkeypatch, capsys):
+    monkeypatch.delenv("ROOM_TOKEN", raising=False)
+    public = []
+    with _Swap(gh=lambda *a, **k: public.append(a), pages=lambda *a, **k: public.append(a) or []):
+        wk.report("x/y", ["Discussion 1: gone"], dry=True)              # a pull request's preview: no token needed
+        assert "would go to the robot room" in capsys.readouterr().out
+        assert wk.open_report_text("x/y") == ""                         # nothing to read without the room
+        with pytest.raises(RuntimeError, match="never filed in a public repo"):
+            wk.report("x/y", ["Discussion 1: gone"], dry=False)         # the real run goes red instead
+    assert public == []
 
 
 def test_a_refused_call_carries_githubs_own_words():

@@ -4,8 +4,8 @@ Each post is rebuilt from a template in .github/welcome/ plus live GitHub data (
 the newest release, the newest outside contributor, and per repo: tonight's Fresh Catch, the a(13) hunt, the Siege).
 Then a truth check follows every link in the result: a closed issue offered as something to grab, a file or release
 that's gone, or an outside page that answers 404 is taken out before it's posted, and one report issue says what
-was taken out and which template line to fix. A hand edit to a post is replaced on the next run: the template is
-the one place to change it. No AI, no API key.
+was taken out and which template line to fix (in the private robot room, never the public repo). A hand edit to
+a post is replaced on the next run: the template is the one place to change it. No AI, no API key.
 
     python .github/welcome_keeper.py            # rebuild, check and post (needs GH_TOKEN with discussions: write)
     python .github/welcome_keeper.py --dry-run  # print what it would post and what it would take out; writes nothing
@@ -455,45 +455,65 @@ def kept_records(discussion: int, was_bad: str, problems: list[str]) -> list[str
             if ln.startswith(f"- Discussion {discussion} (`") and links(ln) and ln[2:] not in problems]
 
 
+def room_mark(repo: str) -> str:
+    """The report's marker in the robot room: one per public repo, so bite's report never closes trawl's."""
+    return f"<!-- welcome-keeper-report {repo} -->"
+
+
+def room_reports(repo: str) -> list[dict]:
+    """This repo's open report issues in the private robot room (where every report for the maintainer goes)."""
+    got = file_issue.room_gh(f"repos/{file_issue.ROOM}/issues?state=open&labels={REPORT_LABEL}&per_page=100") or []
+    return [i for i in got if "pull_request" not in i and room_mark(repo) in (i.get("body") or "")]
+
+
 def open_report_text(repo: str) -> str:
-    return "\n".join(i.get("body") or "" for i in pages(f"repos/{repo}/issues?state=open&labels={REPORT_LABEL}", limit=1)
-                     if REPORT_MARK in (i.get("body") or ""))
+    """Last report's text, so a hiccup can't bring a known-bad link back. Without the room token (a dry run on a pull
+    request) there's nothing to read: the real run has the token, and fails at the report if it doesn't."""
+    try:
+        return "\n".join(i.get("body") or "" for i in room_reports(repo))
+    except RuntimeError as e:
+        print(f"couldn't read the last report: {e}")
+        return ""
 
 
 def report(repo: str, problems: list[str], dry: bool, unsure: bool = False):
-    found = [i for i in pages(f"repos/{repo}/issues?state=open&labels={REPORT_LABEL}", limit=1)
-             if REPORT_MARK in (i.get("body") or "")]
+    """The one report for the maintainer, kept in the private robot room (never the public repo: CH 12-12 "keep
+    public repos clean"). Opened when there's something to fix, rewritten while it lasts, closed when all is clear."""
+    if dry:
+        if problems:
+            print("\nREPORT (would go to the robot room):\n" + "\n".join(f"- {p}" for p in problems))
+        return
+    found = room_reports(repo)
     if not problems:
         if unsure:  # a link couldn't be checked this time: "all clear" has to wait for a real check
             return
         for i in found:
-            if not dry:
-                gh(f"repos/{repo}/issues/{i['number']}/comments", "-X", "POST",
-                   data={"body": "Every post is up to date and every link checks out, so this is done."})
-                gh(f"repos/{repo}/issues/{i['number']}", "-X", "PATCH", data={"state": "closed"})
+            file_issue.room_gh(f"repos/{file_issue.ROOM}/issues/{i['number']}/comments", "-X", "POST",
+                               data={"body": "Every post is up to date and every link checks out, so this is done."})
+            file_issue.room_gh(f"repos/{file_issue.ROOM}/issues/{i['number']}", "-X", "PATCH", data={"state": "closed"})
         return
-    body = (f"{REPORT_MARK}\nWelcome Keeper hit these while keeping the pinned Discussions true. A stale link is "
-            f"taken out before posting, so no stranger sees it, and the template needs a fix so the line can come "
-            f"back. An edit GitHub refused, or a post it wouldn't show, means that post still shows its old text, "
-            f"stale links included, until a later run gets through.\n\n"
+    title = file_issue.room_title(repo, REPORT_TITLE)
+    body = (f"{REPORT_MARK}\n{room_mark(repo)}\nWelcome Keeper hit these while keeping the pinned Discussions of "
+            f"{repo} true. A stale link is taken out before posting, so no stranger sees it, and the template needs a "
+            f"fix so the line can come back. An edit GitHub refused, or a post it wouldn't show, means that post still "
+            f"shows its old text, stale links included, until a later run gets through.\n\n"
             + "\n".join(f"- {p}" for p in problems)
-            + "\n\nThe robot is `.github/workflows/welcome-keeper.yml`; templates live in `.github/welcome/`. This issue "
-              "closes itself once a run posts everything with every link checked.")
+            + f"\n\nThe robot is `.github/workflows/welcome-keeper.yml` in {repo}; templates live in "
+              "`.github/welcome/`. This issue closes itself once a run posts everything with every link checked.")
     body = file_issue.stamp(body, "maintainer")
-    if dry:
-        print("\nREPORT:\n" + body)
-        return
     if found:
-        gh(f"repos/{repo}/issues/{found[0]['number']}", "-X", "PATCH", data={"title": REPORT_TITLE, "body": body})
-    else:
-        try:  # the label may not exist yet on a repo's first report
-            gh(f"repos/{repo}/labels", "-X", "POST", data={
-                "name": REPORT_LABEL, "color": "0e8a16",
-                "description": "Welcome Keeper found something in a pinned Discussion to fix"})
-        except subprocess.CalledProcessError:
-            pass  # already there
-        # no assignee: the robots fix these, CH shouldn't get a ping
-        file_issue.open_issue(repo, REPORT_TITLE, body, [REPORT_LABEL], "maintainer", *file_issue.via(gh))
+        file_issue.room_gh(f"repos/{file_issue.ROOM}/issues/{found[0]['number']}", "-X", "PATCH",
+                           data={"title": title, "body": body})
+        return
+    try:  # the label may not exist yet on the room's first report
+        file_issue.room_gh(f"repos/{file_issue.ROOM}/labels", "-X", "POST", data={
+            "name": REPORT_LABEL, "color": "0e8a16",
+            "description": "Welcome Keeper found something in a pinned Discussion to fix"})
+    except RuntimeError:
+        pass  # already there
+    # no assignee: the robots fix these, CH shouldn't get a ping
+    file_issue.open_issue(file_issue.ROOM, title, body, [REPORT_LABEL], "maintainer",
+                          *file_issue.via(file_issue.room_gh))
 
 
 def main(argv=None) -> int:

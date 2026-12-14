@@ -176,14 +176,78 @@ def test_a_maintainers_word_restarts_the_robots_clock():
     assert what([bot], 8) == "nudge"  # a robot's comment is never a maintainer's word
 
 
-def test_muted_robots_only_say_what_they_would_do(monkeypatch):
-    acted = []
+def test_muted_robots_post_nothing_to_contributors_and_hand_the_list_to_a_person(monkeypatch):
+    # 12-14 sweep: muted, the robot only wrote its plan in a log, so bite issue 312 sat locked for 11 days
+    acted, handed = [], []
     monkeypatch.setenv("ROBOTS_QUIET", "true")
     monkeypatch.setenv("GITHUB_REPOSITORY", "x/y")
     monkeypatch.delenv("STARTER_SHELF_OFF", raising=False)
-    monkeypatch.setattr(sc, "check", lambda repo, now, dry: acted.append(dry) or [])
+    monkeypatch.delenv("ROOM_TOKEN", raising=False)
+    monkeypatch.setattr(sc, "check", lambda repo, now, dry, found: acted.append(dry) or found.append((5, "free", "al", 11))
+                        or [(5, "free", "al")])
+    monkeypatch.setattr(sc, "room_report", lambda repo, found: handed.append((repo, list(found))))
     sc.main()
-    assert acted == [True]
+    assert acted == [True] and handed == [("x/y", [(5, "free", "al", 11)])]  # nothing posted; the room gets it
+
+
+def test_unmuted_robots_close_the_room_list_and_without_a_token_skip_it_only_when_nothing_waits(monkeypatch):
+    handed = []
+    monkeypatch.setenv("GITHUB_REPOSITORY", "x/y")
+    monkeypatch.delenv("STARTER_SHELF_OFF", raising=False)
+    monkeypatch.setattr(sc, "room_report", lambda repo, found: handed.append(list(found)))
+    monkeypatch.setattr(sc, "check", lambda repo, now, dry, found: found.append((5, "nudge", "al", 8)) or [])
+    monkeypatch.setenv("ROBOTS_QUIET", "false")
+    monkeypatch.setenv("ROOM_TOKEN", "t")
+    sc.main()
+    assert handed == [[]]  # unmuted: the robot posted it itself, so the room list closes
+    monkeypatch.delenv("ROOM_TOKEN")
+    sc.main()
+    assert handed == [[]]  # no token and nothing waits on a person: nothing to do, nothing goes red
+
+
+def _room(issues=()):
+    calls = []
+
+    def call(*args, data=None):
+        calls.append((args, data))
+        if args[0].endswith("/labels"):
+            raise RuntimeError("already_exists")
+        return list(issues) if data is None and "-X" not in args else {"number": 9}
+    return call, calls
+
+
+def test_the_room_list_links_each_claim_and_never_pings_anyone():
+    call, calls = _room()
+    sc.room_report("x/y", [(312, "free", "ashwin", 11), (204, "nudge", "ashwin", 7)], call)
+    made = [d for a, d in calls if a[0] == f"repos/{sc.file_issue.ROOM}/issues" and d]
+    assert len(made) == 1 and made[0]["title"] == sc.REPORT_TITLE + " (y)"
+    body = made[0]["body"]
+    assert "https://github.com/x/y/issues/204" in body and "https://github.com/x/y/issues/312" in body
+    assert "@" not in body and "`ashwin`" in body  # a private room can't reach them, and robots never ping
+    assert "11 days" in body and sc.report_mark("x/y") in body
+    assert sc.file_issue.WHO["maintainer"] in body
+    assert not [a for a, d in calls if a[0].startswith("repos/x/y")]  # nothing touches the public repo
+
+
+def test_the_room_list_is_rewritten_in_place_and_closes_only_its_own_repos_list():
+    mine = {"number": 3, "body": sc.report_mark("x/y")}
+    theirs = {"number": 4, "body": sc.report_mark("x/other")}
+    call, calls = _room([theirs, mine])
+    sc.room_report("x/y", [(1, "nudge", "al", 8)], call)
+    assert [a[0] for a, d in calls if d] == [f"repos/{sc.file_issue.ROOM}/issues/3"]  # edited, not a second one
+    call, calls = _room([theirs, mine])
+    sc.room_report("x/y", [], call)
+    closed = [a[0] for a, d in calls if d and d.get("state") == "closed"]
+    assert closed == [f"repos/{sc.file_issue.ROOM}/issues/3"]
+
+
+def test_with_something_to_report_and_no_room_token_the_run_goes_red(monkeypatch):
+    monkeypatch.delenv("ROOM_TOKEN", raising=False)
+    try:
+        sc.room_report("x/y", [(1, "nudge", "al", 8)])
+        raise AssertionError("must not pass quietly")
+    except RuntimeError as e:
+        assert "never filed in a public repo" in str(e)
 
 
 def test_an_older_pull_request_counts_only_if_it_says_it_fixes_the_issue():

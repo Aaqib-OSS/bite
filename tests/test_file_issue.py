@@ -52,7 +52,7 @@ def test_the_same_title_is_never_opened_twice_but_a_persons_look_alike_does_not_
 def test_too_many_open_issues_to_count_files_nothing():
     posts = []
     full = [{"number": n, "title": f"t{n}", "state": "open"} for n in range(100)]
-    assert fi.open_issue("o/r", "New", "b", (), "maintainer", get=lambda path: full,
+    assert fi.open_issue(fi.ROOM, "New", "b", (), "maintainer", get=lambda path: full,
                          post=lambda p, d: posts.append(d)) is None and posts == []
 
 
@@ -68,11 +68,11 @@ def test_a_held_issue_posts_nothing_and_says_why_in_the_run_summary(tmp_path, mo
 
 def test_an_opened_issue_carries_the_stamp_and_a_missing_answer_is_an_error():
     sent = {}
-    made = fi.open_issue("o/r", "New", "body", ["x"], "maintainer", get=lambda path: [],
+    made = fi.open_issue(fi.ROOM, "New", "body", ["x"], "maintainer", get=lambda path: [],
                          post=lambda p, d: sent.update(d) or {"number": 9}, assignees=["connabyss"])
     assert made == {"number": 9} and sent["body"].startswith(fi.WHO["maintainer"]) and sent["assignees"] == ["connabyss"]
     with pytest.raises(RuntimeError):
-        fi.open_issue("o/r", "New", "body", (), "maintainer", get=lambda path: [], post=lambda p, d: None)
+        fi.open_issue(fi.ROOM, "New", "body", (), "maintainer", get=lambda path: [], post=lambda p, d: None)
 
 
 def test_the_tech_debt_scout_holds_its_issue_when_two_robot_starters_wait(monkeypatch, tmp_path):
@@ -106,9 +106,10 @@ NOT_FINDINGS = {
 CREATES = re.compile(r"""(POST|post)\b[^\n]{0,60}/issues["'`]|/issues["'`], *(data=|\{|"-X", *"POST")|gh issue create""")
 # Shell steps that open a maintainer issue with gh directly. Each already finds its own open issue first and
 # prints the who-it's-for line; a new one must be added here on purpose, with its reason.
+# "public" ones say why a stranger should see them; every other one files in the private robot room.
 DIRECT = {
-    ".github/workflows/fuzz.yml": "one crash issue at a time, found by its label",
-    ".github/workflows/findability.yml": "one README issue, found by its label and marker, edited in place",
+    ".github/workflows/fuzz.yml": "public: a crash is a real bug anyone can fix (bite PR 388); one at a time, by label",
+    ".github/workflows/findability.yml": "one README issue in the robot room, found by its label and marker",
 }
 
 
@@ -125,6 +126,58 @@ def test_every_robot_that_files_an_issue_goes_through_the_one_door():
             continue
         loose.append(rel)
     assert loose == []
+
+
+def test_a_shell_step_that_files_for_the_maintainer_files_in_the_robot_room():
+    # 12-14 sweep: maintainer reports (findability, Welcome Keeper, Docs Keeper) were public issues a stranger
+    # can't act on. Only a step that says why it's public may skip the room.
+    for rel, why in DIRECT.items():
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert why.startswith("public:") or "/robot-room" in text, rel
+
+
+def test_a_report_for_the_maintainer_never_opens_in_a_public_repo():
+    posts = []
+    for repo in ("connabyss/bite", "o/r", fi.ROOM + "x", " "):
+        with pytest.raises(ValueError, match="private robot room"):
+            fi.open_issue(repo, "Docs Keeper: lines", "b", (), "maintainer", get=lambda path: [],
+                          post=lambda p, d: posts.append(d) or {"number": 1})
+    assert posts == []  # refused before reading or posting anything
+    with pytest.raises(ValueError):  # the default is the maintainer too, so a call that forgets `who` can't go public
+        fi.open_issue("o/r", "t", "b", get=lambda path: [], post=lambda p, d: posts.append(d))
+    assert fi.open_issue(fi.ROOM.upper(), "t", "b", (), "maintainer", get=lambda path: [],
+                         post=lambda p, d: posts.append(d) or {"number": 2}) == {"number": 2}  # case doesn't matter
+    # a starter issue for a contributor is the one kind that still opens in the public repo
+    assert fi.open_issue("o/r", "Starter", "b", ["good first issue"], "contributor", get=lambda path: [],
+                         post=lambda p, d: {"number": 3}) == {"number": 3}
+
+
+def test_the_room_door_needs_its_own_token_and_never_borrows_the_public_one(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fi.subprocess, "run", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.delenv("ROOM_TOKEN", raising=False)
+    monkeypatch.setenv("GH_TOKEN", "public-token")
+    for empty in (None, "", "  "):
+        if empty is not None:
+            monkeypatch.setenv("ROOM_TOKEN", empty)
+        with pytest.raises(RuntimeError, match="never filed in a public repo"):
+            fi.room_gh(f"repos/{fi.ROOM}/issues")
+    assert calls == []
+
+    class Done:
+        returncode, stdout, stderr = 0, '[{"number": 4}]', ""
+    monkeypatch.setenv("ROOM_TOKEN", "room-token")
+    monkeypatch.setattr(fi.subprocess, "run", lambda cmd, **k: calls.append((cmd, k)) or Done())
+    assert fi.room_gh(f"repos/{fi.ROOM}/issues", data={"title": "t"}) == [{"number": 4}]
+    cmd, k = calls[-1]
+    assert k["env"]["GH_TOKEN"] == "room-token" and cmd[-2:] == ["--input", "-"]
+
+    class Refused:
+        returncode, stdout, stderr = 1, "", "gh: Not Found (HTTP 404)"
+    monkeypatch.setattr(fi.subprocess, "run", lambda cmd, **k: Refused())
+    with pytest.raises(RuntimeError, match="HTTP 404"):
+        fi.room_gh(f"repos/{fi.ROOM}/issues")
+    assert fi.room_title("connabyss/trawl", "Docs Keeper: x") == "Docs Keeper: x (trawl)"
 
 
 def test_the_machine_room_files_its_starter_issue_through_the_shared_limit():

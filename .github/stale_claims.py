@@ -2,6 +2,11 @@
 everyone after 10. No AI involved: it only reads issue events and posts fixed text. Runs from
 the Greeter (.github/workflows/welcome.yml). Set the repository variable STARTER_SHELF_OFF to true to stop it.
 
+While robots are muted toward contributors (ROBOTS_QUIET, CH 12-12) it posts nothing to them. A claim it would nudge
+or free then goes on one list for the maintainer in the private robot room instead (12-14 sweep: bite issue 312 sat
+locked for 11 days because the muted robot only wrote its plan in a log nobody reads). That list is rewritten every
+run and closes itself when nothing waits.
+
 Local dry run: GITHUB_REPOSITORY=connabyss/<repo> python .github/stale_claims.py --dry-run
 (STALE_NOW=2026-12-20T00:00:00Z pretends it is a later date.)
 """
@@ -15,6 +20,7 @@ from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).resolve().parent))
 from robot_rules import maintainer_spoke, muted  # noqa: E402  a person's word beats the robot's (12-12)
+import file_issue  # noqa: E402  the one door: a list for the maintainer goes to the private robot room
 
 NUDGE_DAYS = 7
 FREE_DAYS = 10
@@ -101,8 +107,10 @@ def decide(events, who, now, owner="connabyss", number=None):
     return None, days, marker
 
 
-def check(repo, now, dry):
+def check(repo, now, dry, found=None):
+    """found, when given, collects (number, action, login, days) for every claim it would act on."""
     actions = []
+    found = [] if found is None else found
     for issue in pages(f"repos/{repo}/issues?state=open&labels={LABEL.replace(' ', '%20')}"):
         if "pull_request" in issue or not issue["assignees"]:
             continue
@@ -110,6 +118,8 @@ def check(repo, now, dry):
         events = list(pages(f"repos/{repo}/issues/{n}/timeline"))
         for who in [a["login"] for a in issue["assignees"]]:
             what, days, marker = decide(events, who, now, repo.split("/")[0], n)
+            if what:
+                found.append((n, what, who, days))
             if what == "free":
                 if not dry:
                     # Look again right before acting: a new comment, pull request or reassignment since the first
@@ -139,20 +149,69 @@ def check(repo, now, dry):
     return actions
 
 
+REPORT_LABEL = "stale-claims"
+REPORT_TITLE = "Starter issues held by a quiet claim"
+WHAT = {"nudge": "ask how it's going (claimed {days} days ago, no pull request)",
+        "free": "free it for everyone ({days} days with no pull request, and the nudge got no answer)"}
+
+
+def report_mark(repo):
+    return f"<!-- stale-claims-report {repo} -->"
+
+
+def room_report(repo, found, call=None):
+    """The muted robot's to-do list for a person, kept in the private robot room: one issue per repo, rewritten each
+    run, closed when nothing waits. found: [(number, action, login, days)]. Names are in backticks, never @-mentions:
+    the contributor isn't in the room, and the robot never pings them."""
+    call = call or file_issue.room_gh
+    room = file_issue.ROOM
+    mine = [i for i in call(f"repos/{room}/issues?state=open&labels={REPORT_LABEL}&per_page=100") or []
+            if "pull_request" not in i and report_mark(repo) in (i.get("body") or "")]
+    if not found:
+        for i in mine:
+            call(f"repos/{room}/issues/{i['number']}/comments", data={"body": "Nothing waits any more, closing."})
+            call(f"repos/{room}/issues/{i['number']}", "-X", "PATCH", data={"state": "closed"})
+        return None
+    lines = [f"- https://github.com/{repo}/issues/{n}: `{who}`. The robot would {WHAT[what].format(days=days)}."
+             for n, what, who, days in sorted(found)]
+    body = file_issue.stamp(
+        f"{report_mark(repo)}\nRobots are muted toward contributors, so the stale-claims robot in {repo} didn't post "
+        f"these. A newcomer browsing starter issues sees each one as taken. Say it in your own words on the issue "
+        f"(a nudge, or unassign and say it's free again); a maintainer's comment restarts the robot's clock.\n\n"
+        + "\n".join(lines) + "\n\nRewritten every day; it closes itself when nothing waits.", "maintainer")
+    title = file_issue.room_title(repo, REPORT_TITLE)
+    if mine:
+        call(f"repos/{room}/issues/{mine[0]['number']}", "-X", "PATCH", data={"title": title, "body": body})
+        return mine[0]
+    try:
+        call(f"repos/{room}/labels", "-X", "POST", data={"name": REPORT_LABEL, "color": "c2e0c6",
+                                                         "description": "A starter issue held by a quiet claim"})
+    except RuntimeError:
+        pass  # already there
+    return file_issue.open_issue(room, title, body, [REPORT_LABEL], "maintainer", *file_issue.via(call))
+
+
 def main():
     dry = "--dry-run" in sys.argv
     if os.environ.get("STARTER_SHELF_OFF", "").lower() == "true":
         print("STARTER_SHELF_OFF is true: doing nothing.")
         return 0
-    if muted():  # robots are quiet toward contributors: say what it would do in the log, post nothing
-        print("robots are muted toward outside contributors (ROBOTS_QUIET): dry run only")
-        dry = True
+    quiet = muted()
+    if quiet:  # robots are quiet toward contributors: post nothing to them, put the list in front of a person
+        print("robots are muted toward outside contributors (ROBOTS_QUIET): nothing posted to them")
     repo = os.environ["GITHUB_REPOSITORY"]
     now = parse(os.environ["STALE_NOW"]) if os.environ.get("STALE_NOW") else dt.datetime.now(dt.timezone.utc)
-    actions = check(repo, now, dry)
+    found = []
+    actions = check(repo, now, dry or quiet, found)
     for n, what, who in actions:
-        print(f"#{n}: {what} @{who}{' (dry run)' if dry else ''}")
+        print(f"#{n}: {what} @{who}{' (not posted)' if dry or quiet else ''}")
     print(f"{len(actions)} action(s).")
+    if not dry:
+        waiting = found if quiet else []  # unmuted, the robot posted them itself: the room list closes
+        if waiting or os.environ.get("ROOM_TOKEN", "").strip():
+            room_report(repo, waiting)  # something to report but no room token: the run goes red (never public)
+        else:
+            print("no room token, and nothing waits on a person: the room list is left as it is")
     return 0
 
 

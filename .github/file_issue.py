@@ -5,6 +5,10 @@
 - At most CAP (2) open starter issues from robots that nobody has taken yet. A third finding waits until one is
   taken, fixed or closed (the robot finds it again on its next run). Issues for the maintainer have no cap.
 - Each issue says who it's for, in one plain line near the top.
+- An issue for the maintainer never opens in a public repo (CH 12-12 "keep public repos clean"): it goes to the
+  private robot room (ROOM), where the Robot manager's board lives. The robot needs ROOM_TOKEN, the bots app's token
+  for that one repo; without it the robot fails loudly instead of filing in public. A starter issue for a contributor
+  is the only kind a robot files in a public repo.
 
 From Python (the robot keeps its own GitHub calls, so its tests still see them):
     file_issue.open_issue(repo, title, body, labels, who="contributor", get=..., post=...)
@@ -20,6 +24,9 @@ import subprocess
 import sys
 
 CAP = 2
+ROOM = os.environ.get("ROBOT_ROOM") or "connabyss/robot-room"
+NO_ROOM = ("no ROOM_TOKEN, so this report for the maintainer can't reach the private robot room. It is never filed "
+           "in a public repo instead: give the workflow the bots app's token for the room")
 STARTER = "good first issue"
 MARK = "<!-- robot-issue:{} -->"
 WHO = {
@@ -91,6 +98,9 @@ def open_issue(repo, title, body, labels=(), who="maintainer", get=None, post=No
     """Opens the issue unless decide() says no. Returns the new issue, or None when nothing was opened.
     get(path) returns a list of issues; post(path, data) returns the new issue. Both default to the gh command.
     issues: the repo's open issues, when the caller already read them."""
+    if who == "maintainer" and not in_room(repo):
+        raise ValueError(f"\"{title}\" is for the maintainer, so it goes to the private robot room ({ROOM}), "
+                         f"never to the public repo {repo}")
     get, post = get or gh_get, post or gh_post
     if issues is None:
         issues = []
@@ -114,6 +124,29 @@ def open_issue(repo, title, body, labels=(), who="maintainer", get=None, post=No
     if not made:
         raise RuntimeError("GitHub didn't return the new issue.")
     return made
+
+
+def in_room(repo):
+    return (repo or "").strip().lower() == ROOM.lower()
+
+
+def room_title(repo, title):
+    """A room issue's title names the public repo it's about, so two repos' reports never share a title."""
+    return f"{title} ({repo.split('/')[-1]})"
+
+
+def room_gh(*args, data=None):
+    """`gh api ARGS` as the bots app in the robot room (ROOM_TOKEN). Raises RuntimeError with GitHub's words when the
+    call fails, and when there is no token at all (never falls back to the public repo's token)."""
+    token = os.environ.get("ROOM_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError(NO_ROOM)
+    cmd = ["gh", "api", *args] + (["--input", "-"] if data is not None else [])
+    r = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, capture_output=True, text=True,
+                       encoding="utf-8", env={**os.environ, "GH_TOKEN": token})
+    if r.returncode:
+        raise RuntimeError(f"gh api {' '.join(args[:1])}: {r.stderr.strip()}")
+    return json.loads(r.stdout) if r.stdout.strip() else None
 
 
 def via(gh):

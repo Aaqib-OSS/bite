@@ -2,7 +2,8 @@ name: Findability
 # Does a stranger see the payoff on the README's first screen? .github/findability.py opens the README the way
 # GitHub renders it and checks each payoff in .github/findability.json fits on the first 1280x800 screen.
 # On every pull request that changes the README, the check goes red. Weekly (and by hand from the default
-# branch), a separate job keeps one issue, made by this workflow and labeled findability, up to date: opened or
+# branch), a separate job keeps one issue in the private robot room (never the public repo), labeled findability,
+# up to date: opened or
 # edited when a payoff is measured off the first screen, closed when it's back. A run that couldn't measure
 # (setup or the browser failed) goes red but leaves that issue alone.
 on:
@@ -67,33 +68,50 @@ jobs:
     needs: first-screen
     if: always() && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    permissions:
-      issues: write
+    permissions: {}   # the report lives in the private robot room, written with the bots app's token for that repo
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
     steps:
-      - name: Open, update or close the findability issue
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
+      - name: Open, update or close the findability issue in the robot room
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ steps.room.outputs.token }}
+          GH_REPO: ${{ github.repository_owner }}/robot-room
+          REPO: ${{ github.repository }}
           CODE: ${{ needs.first-screen.outputs.code }}
           LOG: ${{ needs.first-screen.outputs.log }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          marker='<!-- findability-report -->'
+          # one report per public repo, told apart by its marker; it's for the maintainer, so it never goes public
+          marker="<!-- findability-report $REPO -->"
           if [ "$CODE" != 0 ] && [ "$CODE" != 1 ]; then
             echo "The check couldn't measure the README (exit code '${CODE:-none}'), so the findability issue is left as it is."
             exit 0
           fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::No token for the private robot room, so the findability report has nowhere to go. It never goes in the public repo."
+            exit 1
+          fi
           gh label create findability --color 0c2c1f --description "The README's payoff fell off its first screen" --force >/dev/null
-          # only issues this workflow made: opened by the Actions bot, labeled findability, carrying the marker
-          mine=$(gh issue list --label findability --state open --author app/github-actions --limit 50 --json number,body \
-            --jq "[.[] | select(.body | contains(\"$marker\")) | .number] | sort | .[]")
+          # only issues this workflow made: opened by a bot, labeled findability, carrying this repo's marker
+          mine=$(gh issue list --label findability --state open --limit 50 --json number,body,author \
+            --jq "[.[] | select(.author.is_bot and (.body | contains(\"$marker\"))) | .number] | sort | .[]")
           if [ "$CODE" = 0 ]; then
             for n in $mine; do gh issue close "$n" --comment "The payoff is back on the README's first screen: $RUN_URL"; done
             exit 0
           fi
           { echo "$marker"
             echo "**Who this is for:** the maintainer. A robot found this and can't fix it by itself."; echo
-            echo "A stranger landing on the README no longer sees the payoff on the first screen (1280x800)."
+            echo "A stranger landing on the $REPO README no longer sees the payoff on the first screen (1280x800)."
             echo
             echo '```'; printf '%s\n' "$LOG"; echo '```'
             echo
@@ -105,5 +123,5 @@ jobs:
             gh issue edit "$first" --body-file body.md
             for n in $(printf '%s\n' $mine | tail -n +2); do gh issue close "$n" --comment "Duplicate of #$first."; done
           else
-            gh issue create --title "README: the payoff fell off the first screen" --label findability --body-file body.md
+            gh issue create --title "README: the payoff fell off the first screen (${REPO#*/})" --label findability --body-file body.md
           fi

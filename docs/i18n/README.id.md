@@ -93,7 +93,7 @@ Dan penguji Bite sendiri tidak bisa mengintip. Dalam SWE-Bench Pro, agent bisa m
 | Tangkap perbaikan suatu commit yang sukad tak terlihat di pertengahan | Di setiap cek bebas | [Alarm comeback](https://github.com/connabyss/bite/blob/main/docs/comeback.md) |
 | Tulis test yang hilang (kunci Anda sendiri) | `bite --write-tests` | [Tulis test](https://github.com/connabyss/bite/blob/main/docs/pull-requests.md#have-bite-write-the-missing-test-opt-in-your-own-key) |
 | Skor, badge, JSON untuk skrip | `bite --json` | [Skor dan hasil](https://github.com/connabyss/bite/blob/main/docs/score-and-results.md) |
-| Percepat cek lambat | `bite --free --jobs 4` (tidak dengan pytest `-n auto`: itu lebih lambat) | [Ketika cek lambat](https://github.com/connabyss/bite/blob/main/docs/install.md#ketika-cek-lambat) |
+| Percepat cek lambat | `bite --free --jobs 4` (tidak dengan pytest `-n auto`: itu lebih lambat) | [Ketika cek lambat](https://github.com/connabyss/bite/blob/main/docs/install.md#when-a-check-is-slow) |
 
 **The pull request check.** Tambahkan ini sebagai `.github/workflows/bite.yml`. Ia menjalankan cek bebas pada setiap pull request's commits dan gagal ketika perubahan bisa diambil kembali dan test Anda masih lulus. Tidak kunci, tidak biaya.
 
@@ -127,7 +127,7 @@ jobs:
 pipx install --force bite-check --pip-args="--no-cache-dir"
 ```
 
-Terinstal dengan pip? `python -m pip install --upgrade --no-cache-dir bite-check`. Mengapa tidak `pipx upgrade`: [bantuan instalan](https://github.com/connabyss/bite/blob/main/docs/install.md#memperbarui-bite). Perubahan apa: [CHANGELOG.md](https://github.com/connabyss/bite/blob/main/CHANGELOG.md). Cek unduhan asli: `gh attestation verify bite_check-<version>-py3-none-any.whl --repo connabyss/bite --signer-workflow connabyss/bite/.github/workflows/publish.yml` ([bukti suatu pass](https://github.com/connabyss/bite/blob/main/SECURITY.md#cek-sebuah-pass).
+Terinstal dengan pip? `python -m pip install --upgrade --no-cache-dir bite-check`. Mengapa tidak `pipx upgrade`: [bantuan instalan](https://github.com/connabyss/bite/blob/main/docs/install.md#updating-bite). Perubahan apa: [CHANGELOG.md](https://github.com/connabyss/bite/blob/main/CHANGELOG.md). Cek unduhan asli: `gh attestation verify bite_check-<version>-py3-none-any.whl --repo connabyss/bite --signer-workflow connabyss/bite/.github/workflows/publish.yml` ([bukti suatu pass](https://github.com/connabyss/bite/blob/main/SECURITY.md#check-a-release).
 
 ## Berhasil?
 

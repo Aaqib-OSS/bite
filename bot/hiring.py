@@ -70,10 +70,10 @@ def post_body(month, seat, vote_line):
 
 
 def comment_body(month):
-    return (f"<!-- night-clerk:hiring:{month} -->\n**This is {month}'s hire.** Night Clerk picked this seat as the "
-            "next robot the company needs (best-ranked empty seat on the org chart). Want it? Comment to claim it, "
-            "then open a pull request. When it merges, the seat lights up with your name.\n\n<sub>Night Clerk's "
-            "hiring job, from the maintainer's PC. No model picked this: the ranks did.</sub>")
+    """The note on the issue itself, read by strangers: plain words, no in-house names (CH 12-14)."""
+    return (f"<!-- night-clerk:hiring:{month} -->\n**This month's pick.** Of all the robots on this \"help wanted\" "
+            "list, this one would help the project most right now. Want it? Comment to claim it, then open a pull "
+            "request.\n\n<sub>Picked by a plain script on the maintainer's PC that ranks the open robot jobs.</sub>")
 
 
 def run(clerk, repo):

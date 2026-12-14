@@ -560,11 +560,26 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: write  # to comment and unassign
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
     steps:
+      # the bots app on the private robot room only: while robots are muted, the claims a person should handle go on
+      # one list there (never a public issue)
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
+          ROOM_TOKEN: ${{ steps.room.outputs.token }}
           STARTER_SHELF_OFF: ${{ vars.STARTER_SHELF_OFF }}
         run: python3 .github/stale_claims.py

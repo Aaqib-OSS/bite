@@ -19,7 +19,8 @@ Two steps, so running doc commands never happens with a write token around (see 
     python .github/docs_keeper.py check  [--config .github/docs-keeper.json] [--out keeper.json]
     python .github/docs_keeper.py publish keeper.json      # needs GH_TOKEN; opens/updates ONE pull request + ONE issue
 
-Fixes go into one pull request (branch docs-keeper/fixes), everything else into one report issue, both edited in place.
+Fixes go into one pull request (branch docs-keeper/fixes), everything else into one report issue in the private
+robot room (never the public repo), both edited in place.
 A file that another open pull request is changing is left alone that run, so the keeper never fights a person.
 """
 
@@ -60,7 +61,7 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "bite_proof
 LESSON = """**3-line lesson:**
 1. Docs go stale quietly: the code moves on and nobody re-reads the README.
 2. A robot re-runs every documented command, re-checks every version, path, flag and link, and fixes the safe ones.
-3. You only look over the diff and merge; anything it can't fix safely goes in one report issue instead."""
+3. You only look over the diff and merge; anything it can't fix safely goes on the maintainer's own list instead."""
 
 
 # ---------- reading docs ----------
@@ -475,7 +476,8 @@ def check_translations(root: Path) -> list[dict]:
         res = subprocess.run(["git", "show", f"{stamp.group(1)}:README.md"], cwd=root, capture_output=True,
                              text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
-            item["sections"] = ["(can't find that English commit: set the line to the newest README.md commit)"]
+            item["sections"] = ["(the English version this translation names can't be found, so check the whole file)"]
+            item["lost"] = True
         else:
             item["sections"] = changed_sections(res.stdout, now)
         if item["sections"]:
@@ -583,7 +585,7 @@ def publish(result: dict, root: Path, dry: bool = False):
     for name, num in sorted(busy.items()):
         if any(f["file"] == name for f in result["fixes"]):
             report.append({"kind": "waiting", "file": name, "line": 0,
-                           "text": f"has fixes waiting; left alone while #{num} changes this file"})
+                           "text": f"has fixes waiting; left alone while {repo}#{num} changes this file"})
     applied = apply_fixes(root, fixes)
     print(f"{len(applied)} fixes to make, {len(report)} things to report")
     if dry:
@@ -696,40 +698,57 @@ def keeper_logins() -> set[str]:
     return {"github-actions[bot]"} | ({os.environ["KEEPER_BOT_LOGIN"]} if os.environ.get("KEEPER_BOT_LOGIN") else set())
 
 
+# Every call about the report goes through here: the bots app in the private robot room, never the public repo.
+room_gh = file_issue.room_gh
+
+
+def repo_mark(repo):
+    return f"<!-- docs-keeper-repo {repo} -->"
+
+
 def publish_issue(repo, sha, owner, report):
-    issues = gh(f"repos/{repo}/issues?state=all&labels={LABEL}&per_page=20&sort=created&direction=desc")
+    """The one report for the maintainer about doc lines it can't fix, kept in the private robot room (CH 12-12
+    "keep public repos clean"; a stranger can't act on it). Each public repo has its own, told apart by repo_mark."""
+    room = file_issue.ROOM
+    issues = room_gh(f"repos/{room}/issues?state=all&labels={LABEL}&per_page=50&sort=created&direction=desc") or []
     bots = keeper_logins()
     issues = [i for i in issues if "pull_request" not in i and "<!-- docs-keeper-" in (i.get("body") or "")
+              and ("<!-- docs-keeper-repo " not in (i.get("body") or "") or repo_mark(repo) in i["body"])
               and ((i.get("user") or {}).get("login") in bots  # only the keeper's own; any bot account counts, so a
                    or (i.get("user") or {}).get("type") == "Bot")]  # report the app opened stays its own without the app
     open_issue = next((i for i in issues if i["state"] == "open"), None)
     tag = digest(report, ("file", "kind", "text"))
     if not report:
         if open_issue:
-            now = gh(f"repos/{repo}/issues/{open_issue['number']}")
+            now = room_gh(f"repos/{room}/issues/{open_issue['number']}")
             if now.get("state") != "open":
                 return  # a person closed it meanwhile: keep their close (and its mark) as it is
-            gh(f"repos/{repo}/issues/{open_issue['number']}/comments", data={"body": "All clear now, closing."})
-            gh(f"repos/{repo}/issues/{open_issue['number']}", "-X", "PATCH",
-               data={"state": "closed", "body": unmark(now.get("body"))})
+            room_gh(f"repos/{room}/issues/{open_issue['number']}/comments", data={"body": "All clear now, closing."})
+            room_gh(f"repos/{room}/issues/{open_issue['number']}", "-X", "PATCH",
+                    data={"state": "closed", "body": unmark(now.get("body"))})
         return
-    body = file_issue.stamp(f"{ISSUE_MARK.format(tag)}\nThe Docs Keeper found these doc lines that don't match the code on "
-            f"`{sha[:7]}` and can't fix them safely by itself. Each needs a person (or an agent) to pick the right "
-            f"words. This issue is rewritten on every run and closes itself when the list is empty.\n\n"
-            f"{report_md(report, repo, sha)}", "maintainer")
+    body = file_issue.stamp(f"{ISSUE_MARK.format(tag)}\n{repo_mark(repo)}\nThe Docs Keeper found these doc lines in "
+            f"{repo} that don't match the code on `{sha[:7]}` and can't fix them safely by itself. Each needs a person "
+            f"(or an agent) to pick the right words. This issue is rewritten on every run and closes itself when the "
+            f"list is empty.\n\n{report_md(report, repo, sha)}", "maintainer")
     if open_issue:
         if ISSUE_MARK.format(tag) not in (open_issue.get("body") or ""):
-            gh(f"repos/{repo}/issues/{open_issue['number']}", "-X", "PATCH", data={"body": body})
+            room_gh(f"repos/{room}/issues/{open_issue['number']}", "-X", "PATCH", data={"body": body})
         return
     if issues and ISSUE_MARK.format(tag) in (issues[0].get("body") or ""):
         print("The same report was closed by a person; not opening it again.")
         return
     try:
-        gh(f"repos/{repo}/labels", data={"name": LABEL, "color": "c5def5", "description": "Docs that don't match"})
+        room_gh(f"repos/{room}/labels", data={"name": LABEL, "color": "c5def5", "description": "Docs that don't match"})
     except RuntimeError:
         pass  # it exists
-    file_issue.open_issue(repo, "Docs Keeper: doc lines that don't match the code", body, [LABEL], "maintainer",
-                          *file_issue.via(gh), assignees=[owner])
+    file_issue.open_issue(room, file_issue.room_title(repo, "Docs Keeper: doc lines that don't match the code"), body,
+                          [LABEL], "maintainer", *file_issue.via(room_gh), assignees=[owner])
+
+
+def translation_title(code: str, n: int) -> str:
+    """The payoff first, in plain words (CH 12-14: the old "N sections changed" title read like a robot log)."""
+    return f"Bring the {LANGS.get(code, code)} README up to date ({n} section{'s' if n != 1 else ''})"
 
 
 def translation_body(item: dict, repo: str, sha: str) -> str:
@@ -737,20 +756,22 @@ def translation_body(item: dict, repo: str, sha: str) -> str:
     n = len(item["sections"])
     listed = "\n".join(f"- {s}" for s in item["sections"])
     tag = hashlib.sha1("|".join(item["sections"]).encode("utf-8")).hexdigest()[:12]
+    english = f"[README.md](https://github.com/{repo}/blob/main/README.md)"
+    step2 = (f"2. Read {english} and update `{item['file']}` to match it. " if item.get("lost") else
+             f"2. Open [the old English version](https://github.com/{repo}/blob/{item['since']}/README.md) "
+             f"(compare it with {english} to see what changed) and update those sections of `{item['file']}` "
+             f"to match. ")
     return file_issue.stamp((f"{I18N_MARK.format(item['code'], tag)}\n"
             f"The English README changed since the {lang} translation was last brought up to date, so "
             f"[{item['file']}](https://github.com/{repo}/blob/main/{item['file']}) is behind in "
             f"{n} section{'s' if n != 1 else ''}:\n\n{listed}\n\n"
             f"**A good first issue if you read {lang}.** How to help:\n\n"
             f"1. Comment here first so nobody else takes it.\n"
-            f"2. Compare those sections of [README.md](https://github.com/{repo}/blob/main/README.md) with "
-            f"[what it said then](https://github.com/{repo}/compare/{item['since']}...{sha}) and update "
-            f"`{item['file']}` to match. Keep every code block exactly as it is in English.\n"
-            f"3. Change the hidden line at the top of the file to the newest English commit: "
-            f"`<!-- en-readme: {sha} -->`.\n"
+            f"{step2}Keep every code block exactly as it is in English.\n"
+            f"3. Near the top of the file, replace the line that starts with `<!-- en-readme:` with this line: "
+            f"`<!-- en-readme: {sha} -->`\n"
             f"4. Open a pull request. The tests check the code blocks and links.\n\n"
-            f"The Docs Keeper keeps this issue up to date and closes it once the translation names the newest "
-            f"English commit."), "contributor")
+            f"This issue updates itself and closes on its own once the translation is caught up."), "contributor")
 
 
 def publish_translations(repo: str, sha: str, items: list[dict] | None, root: Path | None = None):
@@ -787,8 +808,9 @@ def publish_translations(repo: str, sha: str, items: list[dict] | None, root: Pa
         same = [i for i in mine if lang_of(i) == code]
         open_one = next((i for i in same if i["state"] == "open"), None)
         if open_one:
-            if body != (open_one.get("body") or ""):  # a new list, or just a newer compare link and stamp to use
-                gh(f"repos/{repo}/issues/{open_one['number']}", "-X", "PATCH", data={"body": body})
+            title = translation_title(code, len(it["sections"]))
+            if body != (open_one.get("body") or "") or title != open_one.get("title"):  # a new list or wording
+                gh(f"repos/{repo}/issues/{open_one['number']}", "-X", "PATCH", data={"title": title, "body": body})
             continue
         if same and mark in (same[0].get("body") or ""):
             continue  # a person closed this same list: don't open it again
@@ -800,9 +822,8 @@ def publish_translations(repo: str, sha: str, items: list[dict] | None, root: Pa
                                              "description": "A translated README to bring up to date"})
         except RuntimeError:
             pass  # it exists
-        n = len(it["sections"])
         if file_issue.open_issue(
-                repo, f"Update the {LANGS.get(code, code)} README: {n} section{'s' if n != 1 else ''} changed",
+                repo, translation_title(code, len(it["sections"])),
                 body, [I18N_LABEL, "good first issue"], "contributor", *file_issue.via(gh)):
             new += 1
 

@@ -183,6 +183,20 @@ def test_bite_offers_only_a_listed_language_that_is_not_done(tmp_path):
         ss.verify(ss.BITE, {**idea, "slug": "xx"}, repo(tmp_path), [])
 
 
+def test_each_issue_signs_off_with_only_what_code_really_checked(tmp_path):
+    # 12-14 sweep: bite issue 418 (Turkish README) said "every number above was recomputed by code" and had no numbers
+    idea = {"topic": "German", "slug": "de", "hook": "Speak German? Help people read Bite.",
+            "bonus": "What is your favorite German word?"}
+    bite = ss.verify(ss.BITE, idea, repo(tmp_path), [])[1]
+    assert "recomputed" not in bite and ss.LANGUAGE_CHECKED in bite
+    with pytest.raises(ValueError, match="already"):  # ...and that claim holds: an issue for it already exists
+        ss.verify(ss.BITE, idea, repo(tmp_path), ["Add the README in German (docs, beginner)"])
+    pf = ss.verify(ss.PF, SEVENTHS, repo(tmp_path), [], pf_runner=lambda c, p: PF_OUT)[1]
+    assert ss.NUMBERS_CHECKED in pf and ss.LANGUAGE_CHECKED not in pf
+    for body in (bite, pf):
+        assert body.count("<sub>Opened by night-clerk-bite[bot]") == 1
+
+
 class FakeGitHub:
     def __init__(self, issues):
         self.issues, self.writes = issues, []

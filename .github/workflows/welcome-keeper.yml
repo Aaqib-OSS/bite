@@ -2,7 +2,8 @@ name: welcome keeper
 
 # Keeps the pinned Discussions true (.github/welcome_keeper.py): each post is rebuilt from its template in
 # .github/welcome/ plus live GitHub data, every link is checked, and anything stale is taken out before a stranger
-# sees it (one report issue says what). A hand edit to a post is replaced: change the template instead.
+# sees it (one report issue in the private robot room says what; never a public issue). A hand edit to a post is
+# replaced: change the template instead.
 # It runs within about a minute of anything the posts talk about changing, and every 6 hours anyway (outside links can die quietly).
 # The job that writes only ever runs main's own copy of the keeper. On a pull request that changes the keeper, a
 # separate job runs the PR's copy with read-only access, so it can print what it would post and nothing more.
@@ -63,7 +64,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: write        # the one report issue
+      issues: read         # starter issues to offer (the report goes to the private robot room)
       discussions: write   # the posts themselves
     env:
       HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}  # the app step needs both the variable and the key
@@ -79,8 +80,20 @@ jobs:
           client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOTS_APP_KEY }}
           permission-contents: read
-          permission-issues: write
+          permission-issues: read
           permission-discussions: write
+      # the bots app on the private robot room only, where the report for the maintainer goes. Without it the run
+      # fails at the report rather than file it in public (.github/file_issue.py).
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -88,4 +101,5 @@ jobs:
       - name: Rebuild, check and post
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          ROOM_TOKEN: ${{ steps.room.outputs.token }}
         run: python3 .github/welcome_keeper.py

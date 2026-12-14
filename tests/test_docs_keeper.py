@@ -3,9 +3,12 @@ and past-forever. Runs under pytest, or by itself: python tests/<this file>."""
 
 import importlib.util
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
+
+import pytest
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("docs_keeper", HERE.parent / ".github" / "docs_keeper.py")
@@ -237,7 +240,7 @@ def test_publish_leaves_files_alone_that_an_open_pr_changes():
             else:
                 dk.os.environ[k] = v
     assert [f["file"] for f in seen["fixes"]] == ["GUIDE.md"]  # README.md is busy; setup.py isn't a checked doc
-    assert seen["report"][0]["text"] == "has fixes waiting; left alone while #5 changes this file"
+    assert seen["report"][0]["text"] == "has fixes waiting; left alone while me/x#5 changes this file"
     assert (root / "README.md").read_text(encoding="utf-8") == "x@1.0.0\n"
     shutil.rmtree(root)
 
@@ -287,12 +290,7 @@ def test_same_report_closed_by_a_person_is_not_reopened():
     tag = dk.digest(report, ("file", "kind", "text"))
     fake = FakeGitHub(issues=[{"number": 3, "state": "closed", "user": {"login": "github-actions[bot]"},
                                "body": dk.ISSUE_MARK.format(tag)}])
-    old = dk.gh
-    dk.gh = fake
-    try:
-        dk.publish_issue("me/x", "a" * 40, "me", report)
-    finally:
-        dk.gh = old
+    with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", report))
     assert len(fake.calls) == 1
 
 
@@ -315,14 +313,17 @@ def test_links_resolve_from_the_doc_folder_only():
     shutil.rmtree(root)
 
 
+ROOM = dk.file_issue.ROOM
+
+
 def with_fake(fake, fn):
-    old_gh, old_git = dk.gh, dk.git
-    dk.gh, dk.git = fake, (lambda *a, **k: fake.calls.append((("git",) + a, None)))
+    old_gh, old_git, old_room = dk.gh, dk.git, dk.room_gh
+    dk.gh, dk.room_gh, dk.git = fake, fake, (lambda *a, **k: fake.calls.append((("git",) + a, None)))
     dk.os.environ["KEEPER_CHECKS"] = "tests.yml"
     try:
         return fn()
     finally:
-        dk.gh, dk.git = old_gh, old_git
+        dk.gh, dk.git, dk.room_gh = old_gh, old_git, old_room
         dk.os.environ.pop("KEEPER_CHECKS", None)
 
 
@@ -360,7 +361,7 @@ def test_closing_its_own_issue_drops_the_mark_so_the_report_comes_back():
     closing = [d for a, d in fake.calls if d and d.get("state") == "closed"][0]
     later = FakeGitHub(issues=[dict(mine, state="closed", body=closing["body"])])
     with_fake(later, lambda: dk.publish_issue("me/x", "a" * 40, "me", report))
-    assert "repos/me/x/issues" in later.paths()  # the same report is opened again
+    assert f"repos/{ROOM}/issues" in later.paths()  # the same report is opened again
 
 
 def head_of(fixes):
@@ -439,8 +440,8 @@ def test_report_issue_ignores_issues_the_keeper_did_not_open():
     with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", []))
     assert len(fake.calls) == 1  # nothing to close: it isn't the keeper's
     with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", report))
-    assert "repos/me/x/issues" in fake.paths()  # a new report, the person's issue untouched
-    assert "repos/me/x/issues/3" not in fake.paths()
+    assert f"repos/{ROOM}/issues" in fake.paths()  # a new report, the person's issue untouched
+    assert f"repos/{ROOM}/issues/3" not in fake.paths()
 
 
 def test_busy_files_pages_open_prs_and_only_skips_the_keepers_own():
@@ -536,7 +537,7 @@ def test_a_translation_behind_the_english_readme_is_listed_with_its_changed_sect
     (root / "README.md").write_text("# X\n## Install\npipx install x\n## Use\nrun it\n", encoding="utf-8")
     got = {t["code"]: t for t in dk.check_translations(root)}
     assert got["es"]["sections"] == ["Install"] and got["es"]["since"] == first and "id" not in got
-    assert "can't find that English commit" in got["ja"]["sections"][0]
+    assert "can't be found" in got["ja"]["sections"][0] and got["ja"]["lost"]
 
 
 def test_translation_issues_open_a_few_per_run_edit_in_place_close_when_done_and_keep_a_persons_close():
@@ -556,7 +557,7 @@ def test_translation_issues_open_a_few_per_run_edit_in_place_close_when_done_and
         dk.gh = old
     calls = [(a[0], d) for a, d in fake.calls if d]
     titles = [d["title"] for path, d in calls if path == "repos/me/x/issues"]
-    assert titles == ["Update the Japanese README: 1 section changed", "Update the Korean README: 1 section changed"]
+    assert titles == ["Bring the Japanese README up to date (1 section)", "Bring the Korean README up to date (1 section)"]
     assert any(path == "repos/me/x/issues/1" and "Install" in d.get("body", "") for path, d in calls)  # edited
     assert any(path == "repos/me/x/issues/2" and d.get("state") == "closed" for path, d in calls)  # pt-BR caught up
     assert not any("Vietnamese" in d.get("title", "") for path, d in calls)  # a person closed this exact list
@@ -579,7 +580,7 @@ def test_a_translation_issue_the_keeper_closed_itself_comes_back_when_the_same_s
         dk.publish_translations("me/x", "d" * 40, [dict(item, since="c" * 40)])  # Install changed again
     finally:
         dk.gh = old
-    assert any(a[0] == "repos/me/x/issues" and d and d.get("title", "").startswith("Update the Spanish README")
+    assert any(a[0] == "repos/me/x/issues" and d and d.get("title", "").startswith("Bring the Spanish README up to date")
                for a, d in fake.calls)
 
 
@@ -658,3 +659,79 @@ def test_the_report_issue_the_bots_app_opened_is_still_its_own(monkeypatch):
     fake = FakeGitHub(issues=[mine])
     with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", []))
     assert any(d and d.get("state") == "closed" for a, d in fake.calls)  # nothing left to report: it closes its own
+
+
+def test_the_report_for_the_maintainer_lives_in_the_robot_room_one_per_repo():
+    # 12-14 sweep: the report was a public issue a stranger can't act on. It goes to the private room now, and bite's
+    # report never closes or edits trawl's there.
+    report = [{"kind": "paths", "file": "README.md", "line": 1, "text": "t"}]
+    trawls = {"number": 3, "state": "open", "user": {"login": "github-actions[bot]"},
+              "body": dk.ISSUE_MARK.format("ab") + "\n" + dk.repo_mark("me/trawl")}
+    fake = FakeGitHub(issues=[trawls])
+    with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", []))
+    assert len(fake.calls) == 1  # trawl's open report isn't bite's to close
+    with_fake(fake, lambda: dk.publish_issue("me/x", "a" * 40, "me", report))
+    assert not [p for p in fake.paths() if p.startswith("repos/me/")]  # nothing touches the public repo
+    made = [d for a, d in fake.calls if a[0] == f"repos/{ROOM}/issues" and d]
+    assert len(made) == 1 and made[0]["title"].endswith("(x)") and dk.repo_mark("me/x") in made[0]["body"]
+    assert f"repos/{ROOM}/issues/3" not in fake.paths()  # trawl's report left alone
+
+
+def test_no_room_token_fails_loudly_and_files_nothing_in_public(monkeypatch):
+    monkeypatch.delenv("ROOM_TOKEN", raising=False)
+    public = []
+    old = dk.gh
+    dk.gh = lambda *a, **k: public.append(a)
+    try:
+        with pytest.raises(RuntimeError, match="never filed in a public repo"):
+            dk.publish_issue("me/x", "a" * 40, "me", [{"kind": "paths", "file": "R.md", "line": 1, "text": "t"}])
+    finally:
+        dk.gh = old
+    assert public == []
+
+
+def test_a_translation_issue_reads_plainly_for_someone_who_isnt_a_coder():
+    # CH 12-14 on bite 483: "seems kinda confusing". No "hidden line", no "newest English commit", no robot name;
+    # the payoff leads, the old English version is a real page, and the last line says what the issue does itself
+    item = {"code": "es", "file": "docs/i18n/README.es.md", "since": "a" * 40, "sections": ["Install", "Use"]}
+    body = dk.translation_body(item, "me/x", "b" * 40)
+    for old in ("hidden line", "newest English commit", "what it said then", "Docs Keeper"):
+        assert old not in body, old
+    assert dk.translation_title("es", 2) == "Bring the Spanish README up to date (2 sections)"
+    assert dk.translation_title("es", 1) == "Bring the Spanish README up to date (1 section)"
+    assert "[the old English version](https://github.com/me/x/blob/" + "a" * 40 + "/README.md)" in body
+    assert "(compare it with [README.md](https://github.com/me/x/blob/main/README.md) to see what changed)" in body
+    assert "replace the line that starts with `<!-- en-readme:` with this line: `<!-- en-readme: " + "b" * 40 in body
+    assert "This issue updates itself and closes on its own once the translation is caught up." in body
+
+
+def test_every_translation_issue_link_points_at_the_readme_only():
+    # CH 12-14: "what it said then" opened a whole-repo compare (53 commits, 119 files); a translator wants the
+    # README. A compare page can't be cut down to one file (its #diff- anchor isn't there on a big compare), so none.
+    item = {"code": "es", "file": "docs/i18n/README.es.md", "since": "a" * 40, "sections": ["Install"]}
+    links = re.findall(r"\]\((https://[^)]+)\)", dk.translation_body(item, "me/x", "b" * 40))
+    assert links and all(u.endswith(("/README.md", "/README.es.md")) for u in links), links
+    assert not any("/compare/" in u or "/commit/" in u for u in links)
+
+
+def test_a_translation_naming_a_lost_english_version_gets_no_broken_old_version_link():
+    item = {"code": "ja", "file": "docs/i18n/README.ja.md", "since": "f" * 40, "lost": True,
+            "sections": ["(the English version this translation names can't be found, so check the whole file)"]}
+    body = dk.translation_body(item, "me/x", "b" * 40)
+    assert "old English version" not in body and "f" * 40 not in body
+    assert "update `docs/i18n/README.ja.md` to match it" in body
+
+
+def test_an_open_translation_issue_gets_the_new_plain_title():
+    item = {"code": "es", "file": "docs/i18n/README.es.md", "since": "a" * 40, "sections": ["Install"]}
+    bot = {"login": "github-actions[bot]"}
+    fake = FakeGitHub(issues=[{"number": 5, "state": "open", "user": bot, "title": "Update the Spanish README: 1 section changed",
+                               "body": dk.translation_body(item, "me/x", "b" * 40)}])
+    old = dk.gh
+    dk.gh = fake
+    try:
+        dk.publish_translations("me/x", "b" * 40, [item])
+    finally:
+        dk.gh = old
+    edits = [d for a, d in fake.calls if a[0] == "repos/me/x/issues/5" and d]
+    assert edits and edits[0]["title"] == "Bring the Spanish README up to date (1 section)"

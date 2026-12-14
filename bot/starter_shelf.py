@@ -308,9 +308,17 @@ PF_STUCK = "Comment `/pf` followed by your question, and the local Past Forever 
 TRAWL_STUCK = "Comment `/trawl` followed by your question, and the local Trawl bot answers with a program it ran."
 
 
-FOOT = ("\n\nOne starter issue per person at a time, so everyone gets a turn. Comment here to claim it.\n\n"
-        f"{MARK}\n<sub>Opened by night-clerk-bite[bot] on the maintainer's PC. The idea came from a local model; every number "
-        "above was recomputed by code before posting.</sub>")
+def foot(checked):
+    """The sign-off. It says what was really checked (12-14 sweep: a translation issue claimed "every number above
+    was recomputed by code" and had no numbers): `checked` is that check, in a few plain words."""
+    return ("\n\nOne starter issue per person at a time, so everyone gets a turn. Comment here to claim it.\n\n"
+            f"{MARK}\n<sub>Opened by night-clerk-bite[bot] on the maintainer's PC. The idea came from a local model; "
+            f"{checked} before posting.</sub>")
+
+
+NUMBERS_CHECKED = "every number above was recomputed by code"
+# a translation issue has no numbers: what the code checked is that the language is free
+LANGUAGE_CHECKED = "code checked that no README or issue for this language exists yet"
 
 
 def trawl_body(slug, idea, expected, trawl_teammate=False):
@@ -328,7 +336,7 @@ def trawl_body(slug, idea, expected, trawl_teammate=False):
             f"## Done when\n\n- [ ] `trawl run examples/{slug}.trawl` prints the output above.\n"
             "- [ ] `python -m pytest tests/test_trawl.py -k example --all` passes (needs gcc or clang; CI runs it too).\n\n"
             f"Check the numbers yourself in Python:\n```python\nprint(*{idea['python']})\n```\n\n"
-            f"Bonus puzzle for the comments: {idea['bonus']}" + FOOT)
+            f"Bonus puzzle for the comments: {idea['bonus']}" + foot(NUMBERS_CHECKED))
 
 
 def pf_body(slug, idea, out, teammate=False):
@@ -343,7 +351,8 @@ def pf_body(slug, idea, out, teammate=False):
             f"## Expected output\n\n```\n{out}\n```\n\n## Done when\n\n"
             f"- [ ] `node cli.js examples/{slug}.txt` prints the lines above.\n"
             "- [ ] `node tests/run.js` ends with 0 failures.\n\n"
-            f"Check the digits in Python: `{idea['python']}`\n\nBonus puzzle for the comments: {idea['bonus']}" + FOOT)
+            f"Check the digits in Python: `{idea['python']}`\n\nBonus puzzle for the comments: {idea['bonus']}"
+            + foot(NUMBERS_CHECKED))
 
 
 def bite_body(code, idea):
@@ -362,7 +371,7 @@ def bite_body(code, idea):
             "anything that sounds off. Say in the PR how you checked it.\n\n## Done when\n\n"
             "- [ ] `python -m pytest tests/test_i18n_readmes.py` passes (it checks the links and that the code "
             "blocks match the English ones).\n\n"
-            f"Bonus question for the comments: {idea['bonus']}" + FOOT)
+            f"Bonus question for the comments: {idea['bonus']}" + foot(LANGUAGE_CHECKED))
 
 
 # ---------------------------------------------------------------- what the model is shown

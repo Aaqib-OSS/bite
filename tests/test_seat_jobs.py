@@ -273,3 +273,11 @@ def test_job_posts_never_write_a_bare_number_github_would_link_to_an_issue():
         assert word in body
         assert not re.search(r"(?<![\w/&])#\d", body), body
     assert not re.search(r"(?<![\w/&])#\d", hiring.comment_body("2026-12"))
+
+
+def test_the_hiring_note_strangers_read_has_no_in_house_words():
+    # CH 12-14: robot text must be followable by a stranger; "seat", "org chart", "the ranks did" meant nothing to one
+    body = hiring.comment_body("2026-12")
+    for word in ("seat", "org chart", "the company", "ranks did", "Night Clerk", "hire"):
+        assert word not in body, word
+    assert "Comment to claim it" in body

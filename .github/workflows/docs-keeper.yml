@@ -58,7 +58,7 @@ jobs:
     permissions:
       contents: write        # to push the docs-keeper/fixes branch
       pull-requests: write   # to open or update its one pull request
-      issues: write          # to keep its one report issue
+      issues: write          # translation starter issues (the report itself goes to the private robot room)
       actions: write         # to start the tests on that branch (they don't start by themselves on a bot's PR)
     env:
       HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}  # the app step needs both the variable and the key
@@ -76,6 +76,18 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
+      # the bots app on the private robot room only, where the report for the maintainer goes. Without it the
+      # report step fails rather than file it in public (.github/file_issue.py).
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ needs.check.outputs.sha }}
@@ -87,6 +99,7 @@ jobs:
       - name: Open or update the one fix PR and the one report issue
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          ROOM_TOKEN: ${{ steps.room.outputs.token }}
           KEEPER_BOT_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
           KEEPER_SHA: ${{ needs.check.outputs.sha }}
           KEEPER_BASE: ${{ github.event.repository.default_branch }}
