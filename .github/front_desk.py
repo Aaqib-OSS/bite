@@ -154,7 +154,8 @@ def is_outside(login):
 QUIET_TITLES = {"Night shift report (kit trial)"}
 # robot issues that are games for people to play, not asks (12-12: Fresh Catch's daily challenge showed as
 # "nobody has picked it up" 4 minutes after it opened)
-QUIET_LABELS = {"fresh-catch"}
+# 12-14: This Repo Dies keeps its opt-in Deathwatch issue open on purpose; nobody is waiting on it
+QUIET_LABELS = {"fresh-catch", "deathwatch"}
 
 
 def quiet_label(item):
@@ -1536,8 +1537,13 @@ def main(argv=None):
     room_token = os.environ.get("ROOM_TOKEN") or fix
     room = Desk(room_token, ROOM) if room_token else None
     if room and room.safely("robot room", lambda: room.call("GET", f"/repos/{ROOM}") or None, None) is None:
-        print(f"the bots app can't reach {ROOM} yet, so the board stays public this pass")
         room = None
+    if room is None and not a.dry:
+        # never the public repo instead (CH 12-14 "we keep fixing but things keep leaking"): a red run, which the
+        # watchdog reports, until the token works again
+        print(f"can't reach the private robot room ({ROOM}), so nothing was written: the board and tonight's note "
+              "never go in a public repo")
+        return 1
     run(Desk(own), a.full, a.dry, fixer=cd.GitHub(fix, HOME) if fix else None,
         ring_on=os.environ.get("FRONT_DESK_RING") != "false", nudge=nudge,  # on unless switched off (12-12)
         ping_on=os.environ.get("MANAGER_PING", "").strip().lower() != "false", preview=a.note,  # live (CH 12-11)

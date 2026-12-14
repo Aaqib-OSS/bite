@@ -135,11 +135,15 @@ def main() -> int:
                 + next_step(report, files)
                 + "\n\n<details><summary>Bite's report</summary>\n\n" + report[:50000] + "\n</details>\n\n"
                 + "\n".join(MARK.format(sha) for sha, _ in new) + "\n")
-        issue = api("POST", f"repos/{repo}/issues", {
-            "title": f"Bite found {'a change' if one else f'{len(new)} changes'} in Bite that no test noticed",
-            "body": file_issue.stamp(body, "maintainer")})["number"]
-        print(f"Bite opened issue #{issue}.")
-        closes.append(issue)
+        # A missing test is a good first contribution, so it's a starter issue through the one door (capped, never
+        # twice). Never a report for the maintainer: those don't open in a public repo (CH 12-14).
+        made = file_issue.open_issue(
+            repo, f"Bite found {'a change' if one else f'{len(new)} changes'} in Bite that no test noticed", body,
+            ["good first issue"], who="contributor", get=lambda path: api("GET", path) or [],
+            post=lambda path, data: api("POST", path, data))
+        if made:
+            print(f"Bite opened issue #{made['number']}.")
+            closes.append(made["number"])
     if not files:
         if not new:
             print("Bite: it already opened an issue about each gap it found. Nothing new.")

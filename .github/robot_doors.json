@@ -1,0 +1,218 @@
+{
+ "about": "Every file here that can write to GitHub, and the public kind of post it makes. Checked by .github/robot_doors.py in CI. A report for the maintainer is never a public kind: it goes to the private robot room.",
+ "files": {
+  ".github/copy_desk.py": {
+   "kind": [
+    "tidy",
+    "pr"
+   ],
+   "why": "fixes doubled sign-offs and old wording in robot and Claude posts, and opens its fix pull request"
+  },
+  ".github/docs_keeper.py": {
+   "kind": [
+    "starter",
+    "pr",
+    "room"
+   ],
+   "why": "translation starter issues and its one docs-fix pull request; its report goes to the robot room"
+  },
+  ".github/doorbell.py": {
+   "kind": [
+    "tidy"
+   ],
+   "why": "adds and removes one doorbell label; posts no words"
+  },
+  ".github/feedback_followup.py": {
+   "kind": [
+    "muted"
+   ],
+   "why": "would follow up on feedback issues, but stays quiet while robots are muted (ROBOTS_QUIET)"
+  },
+  ".github/file_issue.py": {
+   "kind": [
+    "starter",
+    "room"
+   ],
+   "why": "the one door for robot issues: starters here, every maintainer report in the robot room"
+  },
+  ".github/front_desk.py": {
+   "kind": [
+    "room",
+    "tidy"
+   ],
+   "why": "the Robot manager writes its board and note only in the robot room (fails if it can't), and takes a wrong starter label off"
+  },
+  ".github/pr_desk.py": {
+   "kind": [
+    "muted"
+   ],
+   "why": "would greet and auto-claim on outside pull requests, but stays quiet while robots are muted"
+  },
+  ".github/proof_gate.py": {
+   "kind": [
+    "check"
+   ],
+   "why": "Proof Gate, our own reviewer: its own result on a pull request (in practice mode only the run summary)"
+  },
+  ".github/room_note.py": {
+   "kind": [
+    "room"
+   ],
+   "why": "the door into the robot room for robots in connabyss/connabyss"
+  },
+  ".github/seats.py": {
+   "kind": [
+    "muted",
+    "tidy"
+   ],
+   "why": "next-issue notes only when robots are unmuted; otherwise it only makes its labels"
+  },
+  ".github/stale_claims.py": {
+   "kind": [
+    "muted",
+    "room",
+    "tidy"
+   ],
+   "why": "muted: its list of stale claims goes to the robot room; unmuted it would nudge and unassign"
+  },
+  ".github/stranger_sweep.py": {
+   "kind": [
+    "room",
+    "tidy"
+   ],
+   "why": "writes under the room's board; closes its own old public issue"
+  },
+  ".github/tech_debt_scout.py": {
+   "kind": [
+    "starter"
+   ],
+   "why": "a long-function starter issue, through file_issue.py"
+  },
+  ".github/welcome_keeper.py": {
+   "kind": [
+    "tidy",
+    "room"
+   ],
+   "why": "keeps the pinned welcome Discussion's facts current; its report goes to the robot room"
+  },
+  ".github/workflows/dependabot-auto-merge.yml": {
+   "kind": [
+    "pr"
+   ],
+   "why": "merges Dependabot's green pull requests"
+  },
+  ".github/workflows/findability.yml": {
+   "kind": [
+    "room"
+   ],
+   "why": "the README first-screen report, in the robot room"
+  },
+  ".github/workflows/fuzz.yml": {
+   "kind": [
+    "bug"
+   ],
+   "why": "a crash the fuzzer found is a real bug anyone can fix (bite PR 388); one at a time"
+  },
+  ".github/workflows/welcome.yml": {
+   "kind": [
+    "thanks",
+    "muted",
+    "tidy"
+   ],
+   "why": "the merge thank-you; hellos stay off while robots are muted; fixes its own old thank-yous"
+  },
+  "action.yml": {
+   "kind": [
+    "product"
+   ],
+   "why": "the Bite GitHub Action people add to their own repos"
+  },
+  "bot/ch_sim.py": {
+   "kind": [
+    "retired"
+   ],
+   "why": "its monthly taste post is the retired \"taste\" job (night_clerk.py RETIRED); hiring.py only reads its vote"
+  },
+  "bot/explain_back.py": {
+   "kind": [
+    "check"
+   ],
+   "why": "the newcomer read on our own pull requests' changed pages"
+  },
+  "bot/night_clerk.py": {
+   "kind": [
+    "starter",
+    "asked",
+    "tidy",
+    "game"
+   ],
+   "why": "Night Clerk on CH's PC: starter issues, /pf and /trawl answers, labels, game posts; outside comments muted (outside_comments false)"
+  },
+  "bot/night_fix.py": {
+   "kind": [
+    "pr"
+   ],
+   "why": "updates our own pull request's branch when the tests pass"
+  },
+  "bot/night_shift.py": {
+   "kind": [
+    "pr",
+    "room",
+    "muted"
+   ],
+   "why": "merges pre-approved pull requests and logs in the room's handoff issue; holding replies muted"
+  },
+  "bot/night_sort.py": {
+   "kind": [
+    "pr",
+    "needs-ch",
+    "muted"
+   ],
+   "why": "asks for reviews on our own pull requests, merges approved ones, and the owner's nudge; notes to authors muted"
+  },
+  "bot/night_suggest.py": {
+   "kind": [
+    "pr"
+   ],
+   "why": "applies a reviewer's exact suggestion to our own pull request"
+  },
+  "bot/pf_teammate.py": {
+   "kind": [
+    "asked"
+   ],
+   "why": "answers /pf questions only"
+  },
+  "bot/self_check.py": {
+   "kind": [
+    "starter",
+    "pr",
+    "check"
+   ],
+   "why": "a missing test in Bite as a starter issue, the pull request with the test, and its status"
+  },
+  "bot/siege_house.py": {
+   "kind": [
+    "game"
+   ],
+   "why": "local models attack Past Forever's Siege"
+  },
+  "bot/trawl_teammate.py": {
+   "kind": [
+    "asked"
+   ],
+   "why": "answers /trawl questions only"
+  },
+  "bot/welcome.py": {
+   "kind": [
+    "product"
+   ],
+   "why": "one hello on a repo that installed the bite-check app"
+  },
+  "open_pr.py": {
+   "kind": [
+    "product"
+   ],
+   "why": "opens the missing-tests pull request in the repo running Bite"
+  }
+ }
+}

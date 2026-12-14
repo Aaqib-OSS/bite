@@ -403,7 +403,7 @@ def test_the_note_is_live_unless_manager_ping_says_false(monkeypatch):
             monkeypatch.delenv("MANAGER_PING", raising=False)
         else:
             monkeypatch.setenv("MANAGER_PING", value)
-        fd.main([])
+        fd.main(["--dry"])  # with no robot room, only a dry run reaches run() (CH 12-14: never fall back to public)
         assert got[-1] is live, value
 
 
@@ -908,7 +908,7 @@ def test_the_doorbell_rings_unless_switched_off(monkeypatch):
     for name in ("GITHUB_TOKEN", "FIX_TOKEN", "ROOM_TOKEN", "BELL_TOKEN", "NUDGE_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("FRONT_DESK_RING", raising=False)
-    fd.main([])
+    fd.main(["--dry"])  # with no robot room, only a dry run reaches run() (CH 12-14: never fall back to public)
     monkeypatch.setenv("FRONT_DESK_RING", "false")
-    fd.main([])
+    fd.main(["--dry"])
     assert got == [True, False]

@@ -1,0 +1,63 @@
+name: room note
+
+# The door into the private robot room for robots in connabyss/connabyss, which has no token for the room. Its
+# robots start this by name (with WATCHDOG_TOKEN) to open, edit or close ONE room issue, "<title> (<repo>)". A
+# report for the maintainer never goes in a public repo (CH 12-14). No AI. Code: .github/room_note.py
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "The repo the note is about (connabyss/NAME)"
+        required: true
+      title:
+        description: "The note's title"
+        required: true
+      body:
+        description: "The note (Markdown)"
+        required: false
+      state:
+        description: "open or closed"
+        required: true
+        default: open
+
+permissions: {}
+
+concurrency:
+  group: room-note
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  note:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/file_issue.py
+            .github/room_note.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # the bots app on the private robot room only. Without it the note fails here, never lands in public.
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
+      - name: Write the note in the room
+        env:
+          ROOM_TOKEN: ${{ steps.room.outputs.token }}
+          NOTE_FROM: ${{ inputs.from }}
+          NOTE_TITLE: ${{ inputs.title }}
+          NOTE_BODY: ${{ inputs.body }}
+          NOTE_STATE: ${{ inputs.state }}
+        run: python3 .github/room_note.py

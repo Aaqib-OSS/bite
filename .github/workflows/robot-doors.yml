@@ -1,0 +1,24 @@
+name: Robot doors
+
+# Fails when a file can write to GitHub (open an issue, comment, edit, label, merge) but isn't on
+# .github/robot_doors.json with the public kind of post it makes. A report for the maintainer is never a public
+# kind: it goes to the private robot room. So a new robot can't start posting here unseen (CH 12-14: "we keep
+# fixing but things keep leaking"). Reads files only, no network, no AI.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  doors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every robot that posts here is on the list, with a public kind
+        run: python3 .github/robot_doors.py

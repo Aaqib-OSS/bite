@@ -1,9 +1,10 @@
 name: room issue
 
 # The Machine Room (connabyss/connabyss, room.yml) starts this when one of this repo's robots (a scheduled
-# workflow) is broken. It files ONE starter issue about it, unless an issue already covers it: one it filed before,
-# an open issue with the workflow's own label (the fuzzer files "fuzz" issues), or any open issue or pull request
-# that names the workflow file. At most 2 open Machine Room issues at a time. Uses only this repo's own token.
+# workflow) is broken. It writes ONE note about it in the private robot room, unless an issue already covers it:
+# its own open room note, an open issue here with the workflow's own label (the fuzzer files "fuzz" issues), or any
+# open issue or pull request here that names the workflow file. A broken robot is ours to fix, so it is never a
+# public starter issue (CH 12-13, issues 441 and 464). Reads here with this repo's token; writes only in the room.
 on:
   workflow_dispatch:
     inputs:
@@ -32,18 +33,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      issues: write
+      issues: read
       actions: read   # to read the failed run's log
       contents: read  # to read file_issue.py, the one door every robot opens its issues through
+    env:
+      HAS_BOTS_APP_KEY: ${{ secrets.BOTS_APP_KEY != '' }}
     steps:
+      # the bots app on the private robot room only. Without it the note fails, never lands in public.
+      - id: room
+        if: vars.BOTS_APP_CLIENT_ID != '' && env.HAS_BOTS_APP_KEY == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.BOTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOTS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: robot-room
+          permission-issues: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           sparse-checkout: .github/file_issue.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: File a starter issue, unless one already covers it
+      - name: Write a room note, unless an issue already covers it
         env:
           GH_TOKEN: ${{ github.token }}
+          ROOM_TOKEN: ${{ steps.room.outputs.token }}
           REPO: ${{ github.repository }}
           ROBOT: ${{ inputs.robot }}
           NAME: ${{ inputs.name }}
@@ -61,10 +75,10 @@ jobs:
           # The whole robot name is literal: this repo, .github/workflows/, one plain file name. Nothing else gets
           # into the marker, the jq filter or the issue text.
           [ "$FILE" = ".github/workflows/$BASE" ] || { echo "odd robot: $ROBOT"; exit 1; }
-          # The robots that run the private robot room are ours to fix, not a stranger's: the room's board already
-          # lists them with their failed run, so no public issue (12-12: issue 441 filed the Robot manager here)
-          case "$BASE" in front-desk.yml|watchdog.yml|heartbeat.yml|room-issue.yml)
-            echo "$BASE runs the robot room: its board tracks it, so no public issue"; exit 0;; esac
+          # The robots that run the private robot room: the room's board already lists them with their failed run,
+          # so no second note
+          case "$BASE" in front-desk.yml|watchdog.yml|heartbeat.yml|room-issue.yml|room-note.yml)
+            echo "$BASE runs the robot room: its board tracks it"; exit 0;; esac
           RUNS="^https://github\.com/${REPO//./\\.}/actions/runs/[0-9]+$"
           if [ -n "$RUN" ] && ! [[ "$RUN" =~ $RUNS ]]; then
             echo "odd run link: $RUN"; exit 1
@@ -74,9 +88,6 @@ jobs:
           MARK="machine-room:$ROBOT"
 
           # A failed read stops the run (set -e): never file because a check could not look.
-          mine="$(gh issue list --repo "$REPO" --label machine-room --state open --limit 50 --json number,body \
-            --jq "[.[] | select(.body | contains(\"$MARK\"))] | length")"
-          if [ "$mine" != "0" ]; then echo "already filed for $BASE"; exit 0; fi
           own="$(gh issue list --repo "$REPO" --label "$STEM" --state open --limit 5 --json number --jq length)"
           if [ "$own" != "0" ]; then echo "an open \"$STEM\" issue already covers it"; exit 0; fi
           named="$(gh api -X GET search/issues -f q="repo:$REPO is:open \"$BASE\"" \
@@ -84,38 +95,15 @@ jobs:
           if [ "$named" = "incomplete" ]; then echo "search for $BASE came back incomplete: not filing"; exit 1; fi
           if [ "$named" != "0" ]; then echo "an open issue or pull request already names $BASE"; exit 0; fi
 
-          # A robot refused by GitHub (token, permission or secret) needs the owner's settings, not a stranger's
-          # pull request, so it never becomes a starter issue. Its own report or the Machine Room board covers it.
-          if [ -n "$RUN" ]; then
-            if ! log="$(gh run view "${RUN##*/}" --repo "$REPO" --log-failed 2>/dev/null)"; then
-              echo "couldn't read the failed run's log, so can't rule out a permission failure: not filing"; exit 0
-            fi
-            # grep reads all of it (a here-string, no -q): with pipefail an early exit could break the pipe.
-            # Only GitHub's own refusal words count; a bare 403 can be a rate limit, which a stranger can't fix
-            # either but which isn't a settings job.
-            if grep -iE 'Resource not accessible by integration|Bad credentials|Requires authentication|secret[^ ]* (is )?(not set|missing|empty)' <<<"$log" >/dev/null; then
-              echo "$BASE failed on a GitHub permission or secret: that's the owner's fix, not a starter issue"; exit 0
-            fi
-          fi
-
-          gh label create machine-room --repo "$REPO" --color 0c2c1f \
-            --description "A robot in the Machine Room is broken: connabyss.github.io/room" 2>/dev/null || true
           {
-            echo "One of this repo's robots is broken: **$NAME**, the scheduled workflow \`$FILE\`${WHAT:+, which $WHAT}."
+            echo "**$NAME**, the scheduled workflow \`$FILE\` in [$REPO](https://github.com/$REPO)${WHAT:+, which $WHAT}, is broken."
             echo
-            if [ -n "$RUN" ]; then echo "Its last run failed: $RUN"; else echo "Its last run failed (see the Actions tab)."; fi
+            if [ -n "$RUN" ]; then echo "Its last run failed: $RUN"; else echo "Its last run failed (see that repo's Actions tab)."; fi
             echo
-            echo "**A good first fix.** How to start:"
-            echo "1. Open the run above and click the red step. The first error line is usually the whole story."
-            echo "2. Read \`$FILE\`: the comment at its top says what it's for."
-            echo "3. Run the same command on your own computer if you can, and make it pass."
-            echo "4. Open a pull request. When the robot's next run is green, the [Machine Room](https://connabyss.github.io/room/) shows it fixed, with your name."
-            echo
-            echo "Comment here first to say you're taking it."
-            echo
-            echo "<sub>Filed by the Machine Room, a script with no AI in it. It files at most one issue per broken robot.</sub>"
+            echo "Open the run, read the red step's first error line, fix it in a pull request, and close this when the next run is green."
             echo "<!-- $MARK -->"
           } > body.md
-          # file_issue.py holds it back when 2 robot starter issues are already open and untaken (any robot's)
-          python3 .github/file_issue.py --repo "$REPO" --title "Fix the $NAME robot ($BASE fails)" --who contributor \
-            --body-file body.md --label machine-room --label "good first issue"
+          [ -n "$ROOM_TOKEN" ] || { echo "no token for the private robot room: the note is never filed in public"; exit 1; }
+          # file_issue.py never opens a second note with the same title while one is open
+          GH_TOKEN="$ROOM_TOKEN" python3 .github/file_issue.py --repo connabyss/robot-room \
+            --title "Fix the $NAME robot ($BASE fails) (${REPO#*/})" --who maintainer --body-file body.md

@@ -917,6 +917,8 @@ def test_a_game_issue_is_not_someone_waiting_and_the_room_is_never_searched():
             "title": "Fresh Catch 2026-12-12-1: out-fish the robot",
             "created_at": at(4).strftime("%Y-%m-%dT%H:%M:%SZ"), "body": "Today's sequence"}
     assert not fd.robot_opened(game, NOW) and fd.robot_opened(dict(game, labels=[]), NOW)
+    # 12-14: This Repo Dies' Deathwatch issue is a sign-up sheet, open on purpose
+    assert not fd.robot_opened(dict(game, labels=[{"name": "deathwatch"}], title="Deathwatch: subscribe here"), NOW)
 
     class Reader(fd.Desk):
         def __init__(self):

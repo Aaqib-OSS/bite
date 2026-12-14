@@ -358,7 +358,7 @@ JOBS = {
     "GREETER": "welcome.yml welcome-keeper.yml doorbell.yml bot.yml clerk:label clerk:teammate clerk:trawl_teammate",
     "CHECKS": "tests.yml test.yml proof-gate.yml proof-gate-replay.yml codeql.yml scorecard.yml ship-gate.yml dependabot-auto-merge.yml links.yml "
               "fuzz.yml self-check.yml bite.yml readme-smoke.yml flaky-hunter.yml room-phone.yml lessons.yml "
-              "tech-debt-scout.yml license-check.yml backup-bundles.yml restore-drill.yml contributor-scout.yml "
+              "tech-debt-scout.yml license-check.yml backup-bundles.yml restore-drill.yml contributor-scout.yml robot-doors.yml "
               "github:dependabot-updates github:update-graph github:codeql",
     "DOCS": "docs-keeper.yml copy-desk.yml findability.yml stranger-sweep.yml stranger-read.yml desk.yml clerk:explain_back",
     "PAGES": "pages.yml playground.yml speed.yml fresh-catch.yml demos.yml rosetta.yml census.yml siege.yml art.yml "
@@ -366,7 +366,7 @@ JOBS = {
              "clerk:siege clerk:hunt github:pages-build-deployment",
     "RELEASES": "publish.yml release.yml release-drafter.yml sign.yml",
     "CLERK": "clerk:night_shift clerk:night_sort clerk:shelf clerk:scout",
-    "MANAGER": "front-desk.yml watchdog.yml heartbeat.yml room-issue.yml clerk:wake",
+    "MANAGER": "front-desk.yml watchdog.yml heartbeat.yml room-issue.yml room-note.yml clerk:wake",
 }
 DESK_OF = {job: desk for desk, jobs in JOBS.items() for job in jobs.split()}
 WORST = {"broke": 4, "late": 3, "busy": 1, "asleep": 0}

@@ -180,10 +180,14 @@ def test_the_room_door_needs_its_own_token_and_never_borrows_the_public_one(monk
     assert fi.room_title("connabyss/trawl", "Docs Keeper: x") == "Docs Keeper: x (trawl)"
 
 
-def test_the_machine_room_files_its_starter_issue_through_the_shared_limit():
+def test_a_broken_robot_is_a_note_in_the_robot_room_never_a_public_starter():
+    # CH 12-13 called "Fix the X robot" starter issues plumbing (bite 441, 464; PF 179): ours to fix, in private
     flow = (ROOT / ".github" / "workflows" / "room-issue.yml").read_text(encoding="utf-8")
-    assert "python3 .github/file_issue.py" in flow and "--who contributor" in flow
+    assert "python3 .github/file_issue.py --repo connabyss/robot-room" in flow and "--who maintainer" in flow
+    assert 'GH_TOKEN="$ROOM_TOKEN" python3 .github/file_issue.py' in flow  # the room's token, never the public one
+    assert "--who contributor" not in flow and "good first issue" not in flow and "gh label create" not in flow
     assert "gh issue create" not in flow and "sparse-checkout: .github/file_issue.py" in flow
+    assert "      issues: read\n" in flow and "      issues: write\n" not in flow  # no writing in this public repo
 
 
 def test_the_robots_that_run_the_room_never_get_a_public_issue(tmp_path):

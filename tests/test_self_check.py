@@ -177,6 +177,14 @@ def test_without_a_test_it_opens_the_issue_only_and_never_asks_for_a_paid_key(tm
     assert [p for m, p, b in calls if m == "POST"] == ["repos/o/bite/issues"]
 
 
+def test_a_missing_test_is_a_starter_offer_never_a_report_for_the_maintainer(tmp_path):
+    # CH 12-14 "we keep fixing but things keep leaking": it opened maintainer-stamped issues in this public repo
+    r, calls = run(tmp_path, test=False)
+    issue = posted(calls, "/issues")
+    assert "Who this is for:** anyone looking for a small first contribution" in issue["body"]
+    assert "the maintainer" not in issue["body"].split("\n")[0] and issue["labels"] == ["good first issue"]
+
+
 def test_a_test_bite_wrote_and_threw_out_is_said_plainly(tmp_path):
     report = REPORT + ("\nBite tried to write the missing test (`--write-tests`) but didn't keep it: its test failed with "
                        "the change in.\n")
