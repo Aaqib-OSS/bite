@@ -139,6 +139,16 @@ def safe(text, limit=600) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+LITERAL = re.compile(r"\{\s*\}|\[\s*\]|\b(?:None|null|undefined|NaN)\b")
+
+
+def claim(text, limit=600) -> str:
+    """A finding's sentence: safe(), and code bits like {} or None in backticks, so they read as code and never look
+    like a field we forgot to fill (front desk flagged a bare "{}" on bite PR 501). Text already in backticks stays."""
+    parts = re.split(r"(`[^`]*`)", safe(text, limit))
+    return "".join(x if x.startswith("`") else LITERAL.sub(lambda m: f"`{m.group(0)}`", x) for x in parts)
+
+
 def fence(code: str, lang: str = "") -> str:
     ticks = "`" * max(3, max((len(m) for m in re.findall(r"`+", code or "")), default=0) + 1)
     return f"{ticks}{lang}\n{(code or '').rstrip()}\n{ticks}"
@@ -443,7 +453,7 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
                   "passes on the base. Anything it can't prove is an unproven hunch that won't block."]
         for n, f, p in proven:
             where = f"`{safe(f['file'], 120)}`" + (f" line {f['line']}" if f.get("line") else "")
-            lines += ["", f"#### Proven: {where}", "", safe(f["claim"]), "",
+            lines += ["", f"#### Proven: {where}", "", claim(f["claim"]), "",
                       "<details><summary>The test: fails on this pull request, passes on the base</summary>", "",
                       fence(f["test"], "python" if "Python" in lang else "js"), "",
                       "What it printed here:", "", fence(short_output(p.get("head_out", ""))), "",
@@ -454,7 +464,7 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
             lines += ["", "<details><summary>Unproven hunches (won't block)</summary>", ""]
             for n, f, p in notes:
                 where = f"`{safe(f['file'], 120)}`" + (f" line {f['line']}" if f.get("line") else "")
-                lines.append(f"- {where}: {safe(f['claim'], 400)} *({WHY_NOT.get(p['verdict'], p['verdict'])})*")
+                lines.append(f"- {where}: {claim(f['claim'], 400)} *({WHY_NOT.get(p['verdict'], p['verdict'])})*")
             lines += ["", "</details>"]
         if found.get("left_out"):
             lines += ["", f"Too big to read whole: these files weren't read: "

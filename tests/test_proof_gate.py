@@ -652,3 +652,19 @@ def test_an_error_answer_from_the_pulls_list_means_no_pull_request(monkeypatch):
     monkeypatch.setattr(pg, "http", lambda *a, **k: {"message": "Server Error"})
     assert pg.pr_for_head("o/r", "abc", "fan/r", "t") is None
 
+
+def test_code_bits_in_a_finding_read_as_code_not_as_an_empty_field():
+    # bite PR 501: front desk flagged a bare "{}" from a finding's sentence as a field the robot forgot to fill
+    import importlib.util as iu
+    team_spec = iu.spec_from_file_location("team", ROOT / ".github" / "team.py")
+    team = iu.module_from_spec(team_spec)
+    team_spec.loader.exec_module(team)
+    found = {"findings": [{"file": "a.py", "line": 1, "severity": "bug", "test": "def test_x():\n    assert 0\n",
+                           "claim": "load() returns {} instead of [] and None for `x or {}` when NaN"}],
+             "models": ["m:free"]}
+    for verdict in ("proven", "passes"):
+        body, _ = pg.render(found, [{"n": 1, "verdict": verdict, "head_out": "", "file": "t.py", "cmd": "pytest"}],
+                            False, "u", "Python")
+        assert "returns `{}` instead of `[]` and `None` for `x or {}` when `NaN`" in body
+        assert not any("empty field" in f for f in team.lint("github-actions[bot]", body)), verdict
+
