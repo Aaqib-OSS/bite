@@ -74,7 +74,7 @@ def test_the_gathered_memory_is_where_the_action_restores_it_from():
     assert saved[1] == "bite_proof/checked.json"  # a cache is only found again under the same path
     assert re.search(r"cache/restore@.*?path: (\S+)", ACTION, re.S)[1] == saved[1]
     assert saved[2].startswith(restore)
-    assert "needs: part" in FLOW and "if: always()" in FLOW  # the check named bite still reports when a part fails
+    assert "needs: part" in FLOW and "if: ${{ !cancelled() }}" in FLOW  # the check named bite still reports when a part fails (not when cancelled)
 
 
 def test_parts_gathered_leave_nothing_noticed_to_check_again(tmp_path):
@@ -117,3 +117,11 @@ def test_bots_start_every_check_main_needs_and_each_can_be_started():
     assert "bite.yml" in keeper and {"tests.yml", "bite.yml"} <= started
     for wf in started:
         assert re.search(r"^  workflow_dispatch:", (flows / wf).read_text(encoding="utf-8"), re.M), wf
+
+
+def test_a_newer_push_cancels_the_older_check_and_a_cancelled_one_posts_nothing():
+    # PR 500: the run for an old commit finished last and wrote its stale red result over the newer one
+    assert "cancel-in-progress: true" in FLOW and "group: bite-${{ github.event.pull_request.number" in FLOW
+    gather = FLOW.split("\n  bite:\n")[1].split("steps:")[0]
+    assert "!cancelled()" in gather and "always()" not in gather.replace("not always()", "")
+

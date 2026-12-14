@@ -356,7 +356,7 @@ DESKS = {
 # GitHub's own robots (no workflow file) are "github:<name>", from their dynamic/... path; see job_name().
 JOBS = {
     "GREETER": "welcome.yml welcome-keeper.yml doorbell.yml bot.yml clerk:label clerk:teammate clerk:trawl_teammate",
-    "CHECKS": "tests.yml test.yml proof-gate.yml proof-gate-replay.yml codeql.yml scorecard.yml ship-gate.yml dependabot-auto-merge.yml links.yml "
+    "CHECKS": "tests.yml test.yml proof-gate.yml proof-gate-fork.yml proof-gate-replay.yml codeql.yml scorecard.yml ship-gate.yml dependabot-auto-merge.yml links.yml "
               "fuzz.yml self-check.yml bite.yml readme-smoke.yml flaky-hunter.yml room-phone.yml lessons.yml "
               "tech-debt-scout.yml license-check.yml asset-librarian.yml backup-bundles.yml restore-drill.yml contributor-scout.yml rival-watch.yml robot-doors.yml "
               "github:dependabot-updates github:update-graph github:codeql",

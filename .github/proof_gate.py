@@ -6,11 +6,16 @@ Three steps, each its own job in .github/workflows/proof-gate.yml:
   find   A free model reads the pull request's diff (fetched from the API, the PR's code never runs here) and
          lists bugs, each with a small test that should fail on this PR because of the bug.
   prove  A job with no secrets and no write token checks out the PR, drops in each test and runs it: twice on the
-         PR, once on the base. Proven = it fails on the PR with an assertion (both times), and on the base it
-         passes or can't run because the code it tests didn't exist yet. Fails on the base too = a real bug, but
-         older than this PR: a note, never a block.
+         PR, once on the base. Proven = it fails on the PR with an assertion (both times), and passes on the base.
+         Fails on the base too = a real bug, but older than this PR: a note, never a block. Can't run on the base
+         because the code it tests is new in this PR = nothing to compare with: a note, never a block.
   post   A second model call checks each proven test is fair (it asks only for what the finding claims). Then one
          comment on the PR, edited in place, and the job fails only if a fair, proven, new bug is left.
+
+A fork's pull request (proof-gate-fork.yml): find runs from main's side on the diff alone, prove runs in the fork's
+own run (no secrets), and fork-post reads those results as fixed-shape data only, comments, and sets the "Proof Gate"
+status on the fork's commit. A fork that changes .github/ or a test runner's setup can change its own run, so it
+never gets a pass.
 
 Models, free only, tried in order until one answers: Groq's free tier (GROQ_API_KEY), then OpenRouter's free
 models (OPENROUTER_API_KEY; only model ids ending in ":free" are ever called, so the key can't spend money). GitHub
@@ -352,8 +357,9 @@ def classify(head1: dict, head2: dict, base: dict) -> str:
     """proven (new bug) / old (real, but main has it too) / passes (test passes on the PR) / broken / flaky /
     no base (the base run neither passed nor failed an assertion: it timed out, crashed or couldn't set up).
 
-    Proven needs all three: an assertion failure (never a crash) on the PR, twice, and a clean pass on the base (or a
-    base that can't import the code the test is about, because the PR adds it)."""
+    Proven needs all three: an assertion failure (never a crash) on the PR, twice, and a clean pass on the base.
+    A base that can't import what the test asks for is "new": the code is new in this PR, so there's no comparison,
+    and a test that only asks brand-new code to follow a stricter rule can't be told apart from a real bug (PR 500)."""
     def failed_by_assert(r):
         return (r["exit"] not in (0, -1) and bool(ASSERT_RE.search(r["out"])) and not MISSING_RE.search(r["out"])
                 and not CRASH_RE.search(r["out"]))
@@ -367,10 +373,11 @@ def classify(head1: dict, head2: dict, base: dict) -> str:
         return "old"
     if base["exit"] == 0:
         return "proven"
-    # the base can't import what the test asks for: that code is new in this PR, so main can't have the bug.
-    # Anything else (a timeout, a syntax error, a setup failure) leaves nothing to compare with.
+    # the base can't import what the test asks for: that code is new in this PR. With nothing on main to compare,
+    # the test could be asking new code for a rule the PR never promised, so it's a hunch, never a block.
+    # Anything else (a timeout, a syntax error, a setup failure) leaves nothing to compare with either.
     if base["exit"] != -1 and MISSING_RE.search(base["out"]) and not BASE_BROKEN_RE.search(base["out"]):
-        return "proven"
+        return "new"
     return "no base"
 
 
@@ -400,6 +407,7 @@ WHY_NOT = {"no test": "no test could show it", "passes": "its test passes on thi
            "broken": "its test broke for another reason", "flaky": "its test failed only some of the time",
            "old": "real, but `main` has it too, so it's older than this PR",
            "no base": "its test couldn't run cleanly on `main` to compare",
+           "new": "its test only calls code this PR adds, so `main` has nothing to compare with",
            "unchecked": "the second check couldn't run, so it can't block",
            "not run": "the test run didn't finish",
            "replay": "replays don't run pull request code",
@@ -529,12 +537,162 @@ def cmd_post(args) -> int:
     return code
 
 
+# ---------- forks: post from main's side (proof-gate-fork.yml) ----------
+
+PROOF_VERDICTS = {"proven", "passes", "broken", "flaky", "old", "no base", "new", "no test"}
+PROOF_KEYS = {"n", "verdict", "head_out", "base_exit", "file", "cmd"}
+
+
+def clean_proofs(raw, found: dict, cfg: dict):
+    """A fork's results come from a run its own code could tamper with. Keep only the fixed shape, rebuild the file
+    name and command from our own settings (never the fork's text), and return None when anything is off."""
+    n_found = len(found.get("findings", []))
+    if not isinstance(raw, list) or len(raw) > n_found:
+        return None
+    out, seen = [], set()
+    for p in raw:
+        if not isinstance(p, dict) or set(p) - PROOF_KEYS:
+            return None
+        n, verdict = p.get("n"), p.get("verdict")
+        if type(n) is not int or not 1 <= n <= n_found or n in seen or not isinstance(verdict, str) or verdict not in PROOF_VERDICTS:
+            return None
+        seen.add(n)
+        if (verdict == "no test") != (not found["findings"][n - 1].get("test")):
+            return None  # "no test" only where main's findings have none: a fork can't skip a test by renaming it
+        q = {"n": n, "verdict": verdict}
+        if verdict != "no test":
+            head_out, base_exit = p.get("head_out"), p.get("base_exit")  # prove always writes both: none is a gap
+            if not isinstance(head_out, str) or type(base_exit) is not int:
+                return None
+            name = cfg["test_file"].format(n=n)
+            q.update(head_out=head_out[-4000:], base_exit=base_exit, file=name, cmd=cfg["test_cmd"].format(file=name))
+        out.append(q)
+    if seen != set(range(1, n_found + 1)):  # prove writes one entry per finding: a missing one is a gap, not a pass
+        return None
+    return out
+
+
+def pr_for_head(repo: str, sha: str, head_repo: str, token: str):
+    """The open pull request whose head is this commit from this fork (a workflow_run names no pull request for a
+    fork), or None when it moved on or closed."""
+    for page in range(1, 11):
+        items = http("GET", f"{API}/repos/{repo}/pulls?state=open&per_page=100&page={page}", token)
+        if not isinstance(items, list):
+            return None
+        for pr in items:
+            if not isinstance(pr, dict):
+                continue
+            head = pr.get("head") or {}
+            if head.get("sha") == sha and (head.get("repo") or {}).get("full_name") == head_repo:
+                return pr
+        if len(items) < 100:
+            return None
+    return None
+
+
+# Files that change how a fork's own test run works, not the code it tests: the workflows, and what test runners and
+# Python load on their own (Proof Gate on PR 500: a fork's conftest.py could make a proven test pass on its head).
+RUN_SETUP = re.compile(
+    r"(^\.github/|(^|/)("
+    r"conftest\.py|pytest\.ini|tox\.ini|noxfile\.py|setup\.cfg|setup\.py|pyproject\.toml|Makefile|"  # Python
+    r"sitecustomize\.py|usercustomize\.py|[^/]*\.pth|requirements[^/]*\.(txt|in)|Pipfile(\.lock)?|"
+    r"poetry\.lock|uv\.lock|"
+    r"package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|\.npmrc|\.yarnrc[^/]*|tsconfig[^/]*\.json|"  # JS
+    r"\.babelrc[^/]*|\.mocharc[^/]*|[^/]*\.config\.(js|cjs|mjs|ts|cts|mts|json)"
+    r")$)")
+
+
+def touches_github_folder(repo: str, number: int, token: str) -> bool:
+    """True when the pull request adds, changes, moves or deletes anything that changes how its own test run works
+    (.github/, or a test runner's or Python's own setup files), or its files can't all be listed."""
+    for page in range(1, 31):  # GitHub lists at most 3,000 files
+        files = http("GET", f"{API}/repos/{repo}/pulls/{number}/files?per_page=100&page={page}", token)
+        if not isinstance(files, list) or (page == 1 and not files):  # no list (or no files at all): can't tell
+            return True
+        for f in files:
+            if any(RUN_SETUP.search(str(f.get(k) or "")) for k in ("filename", "previous_filename")):
+                return True
+        if len(files) < 100:
+            return False
+    return True
+
+
+CANT_VOUCH = ("This pull request changes files that can change how its own test run works (`.github/` or a test "
+              "runner's setup, like `conftest.py` or `package.json`), so Proof Gate can't vouch for it. A maintainer "
+              "reads it instead.")
+
+
+FORK_GAP = ("The fork's test run didn't send back results Proof Gate could read, so these findings weren't tested "
+            "and this review isn't whole. It tries again on the next push.")
+
+
+def cmd_fork_post(args) -> int:
+    findings_path, proofs_path, sha, head_repo = Path(args[0]), Path(args[1]), args[2], args[3]
+    mode = args[4] if len(args) > 4 else "enforce"
+    repo, token = os.environ.get("PROOF_GATE_REPO") or os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_TOKEN")
+    run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/" \
+              f"{os.environ.get('GITHUB_RUN_ID', '')}"
+    pr = pr_for_head(repo, sha, head_repo, token)
+    if not pr:
+        print(f"no open pull request has {sha[:7]} as its head any more: nothing to post")
+        return 0
+    number = pr["number"]
+    cfg = load_config(Path(os.environ.get("PROOF_GATE_CONFIG_ROOT", ".")))
+    if touches_github_folder(repo, number, token):
+        body = "\n".join([MARK, "### Proof Gate", "", f"**Can't vouch for this one** · {CANT_VOUCH}", "",
+                          f"<sub>Proof Gate is this project's own reviewer: free models find, Actions prove. "
+                          f"[This run]({run_url}) · [How it works](https://github.com/connabyss/bite/blob/main/"
+                          f"docs/proof-gate.md)</sub>"]) + "\n"
+        code = 1
+    else:
+        try:  # written by main's own find job, but a half-written file is still a gap, never a crash
+            found = json.loads(findings_path.read_text(encoding="utf-8")) if findings_path.is_file() else None
+        except (ValueError, OSError):
+            found = None
+        if not isinstance(found, dict) or found.get("head") != sha:
+            found = {"pr": number, "findings": [], "models": [], "error": "main's find step left no findings for this commit"}
+        try:  # the fork's own run wrote this file: anything that isn't JSON is a gap, never a crash
+            raw = json.loads(proofs_path.read_text(encoding="utf-8")) if proofs_path.is_file() else None
+        except (ValueError, OSError):  # UnicodeDecodeError is a ValueError
+            raw = "unreadable"
+        proofs = clean_proofs(raw, found, cfg) if raw is not None else None
+        gap = proofs is None and any(f.get("test") for f in found.get("findings", []))
+        if proofs is None:
+            if raw is not None:
+                print("the fork run's results had the wrong shape: ignored, nothing it said can count")
+            proofs = [{"n": n, "verdict": "not run"} for n, f in enumerate(found.get("findings", []), 1) if f.get("test")]
+        proofs = fair_check(found, proofs)
+        body, code = render(found, proofs, mode != "enforce", run_url, cfg["language"])
+        if gap:
+            # a fork's own run could withhold or garble its results to dodge a finding: that's never a pass
+            body = body.replace("\n<sub>Proof Gate is", "\n" + FORK_GAP + "\n\n<sub>Proof Gate is", 1)
+            code = 1 if mode == "enforce" else code
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        Path(summary).write_text(body.replace(MARK, ""), encoding="utf-8")
+    print(body)
+    if mode != "enforce":
+        return 0
+    try:
+        upsert_comment(repo, number, token, body)
+    except urllib.error.HTTPError as e:
+        print(f"couldn't post the comment (HTTP {e.code}); it's in this run's summary")
+    state = "failure" if code else "success"
+    desc = "Can't vouch: changes how its tests run" if CANT_VOUCH in body else (
+        "The fork's test results were missing" if FORK_GAP in body else
+        "A proven bug, or the review didn't finish" if code else "No proven bugs")
+    http("POST", f"{API}/repos/{repo}/statuses/{sha}", token,
+         {"state": state, "context": "Proof Gate", "description": desc, "target_url": run_url})
+    return 0  # the result lives on the fork's commit as the status; this run on main's side stays green
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] not in ("find", "prove", "post"):
+    commands = {"find": cmd_find, "prove": cmd_prove, "post": cmd_post, "fork-post": cmd_fork_post}
+    if not argv or argv[0] not in commands:
         print(__doc__)
         return 2
-    return {"find": cmd_find, "prove": cmd_prove, "post": cmd_post}[argv[0]](argv[1:])
+    return commands[argv[0]](argv[1:])
 
 
 if __name__ == "__main__":

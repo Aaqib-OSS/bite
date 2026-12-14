@@ -10,6 +10,11 @@ permissions:
   contents: read
   pull-requests: write
 
+# one run per pull request: a new push cancels the older run, so only the newest commit's result is ever posted
+concurrency:
+  group: bite-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 # Bite checks each commit of a pull request with the whole suite (about 1 min 45 sec a commit here), and this 4-core
 # machine is already full with the tests running 4 at a time (.bite.ini), so 2 commits at once on one machine only
 # made each wait on the other. So each commit gets a machine of its own (up to 10, bite --shard K/N), and the
@@ -85,7 +90,9 @@ jobs:
 
   bite:
     needs: part
-    if: always()
+    # !cancelled(), not always(): a newer push cancels this run, and a cancelled run must not write its stale result
+    # over the newer one's comment (PR 500: a slow run for an old commit posted red after the fix had landed)
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

@@ -47,7 +47,23 @@ jobs:
     with:
       mode: enforce   # or "shadow": practice, writes only to the run summary
     secrets: inherit
-    permissions: {contents: read, pull-requests: write, issues: write}
+    permissions: {contents: read, actions: read, pull-requests: write, issues: write}
+```
+
+Pull requests from forks need a second file, `proof-gate-fork.yml`, because its two jobs run from `main`'s side:
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_run:
+    workflows: ["Proof Gate"]   # the name of the file above
+    types: [completed]
+jobs:
+  forks:
+    uses: connabyss/bite/.github/workflows/proof-gate-fork.yml@main
+    secrets: inherit
+    permissions: {contents: read, actions: read, pull-requests: write, issues: write, statuses: write}
 ```
 
 Each repo says how to set up and run a test in `.github/proof-gate.json` (`setup`, `test_file`, `test_cmd`,
@@ -60,12 +76,20 @@ Each repo says how to set up and run a test in `.github/proof-gate.json` (`setup
 
 ## Limits, plainly
 
-- **Pull requests from forks are skipped for now.** GitHub gives a fork's pull request no secrets, so no model can
-  read it. The check shows as skipped, never as a pass, and our merge robot holds the pull request for a person. A
-  trusted stage that reads forks safely is next.
+- **Pull requests from forks take a safer route** (`proof-gate-fork.yml`). GitHub gives a fork's own run no secrets,
+  so the model reads the fork's diff from `main`'s side (`pull_request_target`), as plain text from the API: that job
+  never checks out or runs the fork's code. The fork's own run, which has no secrets, runs the tests. Then `main`'s
+  side reads those results as fixed-shape data only, posts the comment and sets a **Proof Gate** status on the
+  fork's commit. A fork that changes anything in `.github/`, or a test runner's own setup (`conftest.py`,
+  `pytest.ini`, `pyproject.toml`, `package.json` and the like), could change how its own run works, so it never gets
+  a pass: the status says Proof Gate can't vouch for it, and a person reads it. Proof Gate finds bugs; it isn't a
+  security check, so a maintainer still reads every fork's diff before merging. A first-time contributor's run
+  waits for a maintainer's "Approve and run", as always.
 - **A bug counts as proven only with a clean comparison.** The test has to fail on an assertion (not a crash) on the
-  pull request, twice, and pass on the base (or the base can't import the new code). A second model call has to say
-  the test is fair, in so many words. Anything short of that is a hunch, and hunches never block.
+  pull request, twice, and pass on the base. A test that only calls code the pull request adds has nothing on the
+  base to compare with, so it stays a hunch: it could be asking new code for a rule the pull request never promised.
+  A second model call has to say the test is fair, in so many words. Anything short of that is a hunch, and hunches
+  never block.
 
 - Free models miss things a paid reviewer might catch. That's why nothing a model says can block on its own.
 - Proof only works where a test can show the problem. Typos, unclear docs and design questions can only be notes.

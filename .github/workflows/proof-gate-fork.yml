@@ -1,0 +1,146 @@
+name: Proof Gate (forks)
+
+# Proof Gate for pull requests from forks (docs/proof-gate.md). GitHub gives a fork's own run no secrets and no
+# write token, so the work is split three ways, and no job ever has both a secret and the fork's code:
+#
+#   find  (here, pull_request_target: main's side, with the model key) reads the diff from the API as plain text.
+#         It checks out only main's script and main's settings, never the fork, and runs nothing from the diff.
+#   prove (proof-gate.yml's fork-findings + prove, the fork's own pull_request run: no secrets) runs each test.
+#   post  (here, workflow_run after that run: main's side again) reads the results as fixed-shape JSON only, posts
+#         the one comment and sets the "Proof Gate" status on the commit. A pull request that changes .github/ can
+#         change how its own run works, so post never vouches for one: a person reads it.
+#
+# trawl and Past Forever call this same file. Off switch, per repo: the repository variable PROOF_GATE_OFF.
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_run:
+    workflows: ["Proof Gate"]
+    types: [completed]
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: enforce
+    secrets:
+      GROQ_API_KEY:
+        required: false
+      OPENROUTER_API_KEY:   # free models only: proof_gate.py never calls an id without ":free"
+        required: false
+
+permissions: {}
+
+env:
+  REPO: ${{ github.repository }}
+
+jobs:
+  find:
+    if: >-
+      github.event_name == 'pull_request_target' && vars.PROOF_GATE_OFF != 'true' &&
+      !(github.event.pull_request.draft) && github.event.pull_request.head.repo.full_name != github.repository
+    concurrency:
+      group: proof-gate-fork-find-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # main's script and main's settings only: this job holds the model key, so the fork's files never come near it
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: connabyss/bite
+          ref: main
+          path: _pg
+          sparse-checkout: .github/proof_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: _base
+          sparse-checkout: |
+            .github/proof-gate.json
+            AGENTS.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read the diff and look for bugs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PROOF_GATE_REPO: ${{ github.repository }}
+          PROOF_GATE_CONFIG_ROOT: _base
+          PROOF_GATE_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 _pg/.github/proof_gate.py find "$PR" findings.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: proof-gate-findings-${{ github.event.pull_request.head.sha }}
+          path: findings.json
+          retention-days: 7
+
+  post:
+    name: Proof Gate (fork)
+    if: >-
+      github.event_name == 'workflow_run' && vars.PROOF_GATE_OFF != 'true' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name != github.repository
+    concurrency:
+      group: proof-gate-fork-post-${{ github.repository }}-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write  # the one comment, edited in place
+      issues: write
+      statuses: write       # the "Proof Gate" status on the fork's commit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: connabyss/bite
+          ref: main
+          path: _pg
+          sparse-checkout: .github/proof_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          path: _base
+          sparse-checkout: .github/proof-gate.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Fetch main's findings and the fork run's results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          mkdir -p trusted fromfork
+          # the fork's run is untrusted: its results are only ever parsed, and checked for shape
+          gh run download "$RUN" -R "$REPO" -n proof-gate-proofs -D fromfork || echo "the fork's run left no results"
+          name="proof-gate-findings-$SHA"
+          for id in $(gh api "repos/$REPO/actions/artifacts?name=$name&per_page=20" \
+                        --jq '.artifacts[] | select(.expired | not) | .workflow_run.id'); do
+            # only main's own find job (pull_request_target) counts as the findings
+            if [ "$(gh api "repos/$REPO/actions/runs/$id" --jq .event)" = pull_request_target ] \
+               && gh run download "$id" -R "$REPO" -n "$name" -D trusted; then
+              break
+            fi
+          done
+      - name: Check the results, then comment and set the status
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PROOF_GATE_REPO: ${{ github.repository }}
+          PROOF_GATE_CONFIG_ROOT: _base
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          MODE: ${{ inputs.mode || 'enforce' }}
+        run: python3 _pg/.github/proof_gate.py fork-post trusted/findings.json fromfork/proofs.json "$SHA" "$HEAD_REPO" "$MODE"
