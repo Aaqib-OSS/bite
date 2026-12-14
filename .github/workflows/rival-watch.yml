@@ -1,0 +1,40 @@
+name: rival-watch
+
+# Once a week, looks up the newest release of the mutation testers people compare Bite with (.github/rivals.json) and
+# remembers the last one it saw (.github/rival_watch.py), so the digest can say when a rival ships something new.
+# It never posts anywhere and never contacts anyone. The result goes to the job summary and to rival_watch.json on
+# the `rival-watch` branch, not to main.
+# Fixed rules, no AI, no keys: only this workflow's own token. Stop it by setting the repository variable
+# RIVAL_WATCH_OFF to true.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, so a manual run can't overlap the weekly one.
+concurrency:
+  group: rival-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.repository_owner == 'connabyss' && vars.RIVAL_WATCH_OFF != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write       # the one file on the rival-watch branch (never main)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: main  # always main's copy of the script and the list
+          sparse-checkout: |
+            .github/rival_watch.py
+            .github/rivals.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RIVAL_WATCH_OFF: ${{ vars.RIVAL_WATCH_OFF }}
+        run: python3 .github/rival_watch.py

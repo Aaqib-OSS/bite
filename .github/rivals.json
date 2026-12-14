@@ -1,0 +1,8 @@
+{
+  "rivals": [
+    {"name": "mutmut", "repo": "boxed/mutmut", "does": "mutation testing for Python"},
+    {"name": "Cosmic Ray", "repo": "sixty-north/cosmic-ray", "does": "mutation testing for Python"},
+    {"name": "StrykerJS", "repo": "stryker-mutator/stryker-js", "does": "mutation testing for JavaScript and TypeScript"},
+    {"name": "PIT", "repo": "hcoles/pitest", "does": "mutation testing for Java"}
+  ]
+}
