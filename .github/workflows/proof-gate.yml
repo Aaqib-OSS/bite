@@ -16,7 +16,7 @@ on:
     inputs:
       mode:
         type: string
-        default: shadow
+        default: enforce
     secrets:
       GROQ_API_KEY:
         required: false
@@ -180,7 +180,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PROOF_GATE_REPO: ${{ env.REPO }}
           PROOF_GATE_CONFIG_ROOT: _base
-          MODE: ${{ inputs.mode || 'shadow' }}
+          MODE: ${{ inputs.mode || 'enforce' }}  # live since 2026-12-14 (CodeRabbit retired)
         run: |
           if [ ! -f findings.json ]; then
             echo '{"pr": '"$PR"', "findings": [], "models": [], "error": "the find step did not finish"}' > findings.json

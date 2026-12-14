@@ -17,14 +17,13 @@ These rules are for Claude sessions run by the repo's owner, on top of AGENTS.md
 - Fewer PRs with more changes each. Batch related work into one PR instead of opening many small ones in a row;
   overlapping fixes always go in ONE PR.
 - Merging (connabyss OK'd 2026-12-02): open the PR, assign connabyss and request their review. Claude may
-  squash-merge its own PR once every CI check is green and every bot comment (CodeRabbit included) is fixed or
+  squash-merge its own PR once every CI check is green and every bot comment (Proof Gate included) is fixed or
   answered, all on the exact head commit being merged (a new push means checking again). Never merge a version bump
   (that publishes a release). Claude may also squash-merge an outside contributor's PR (connabyss OK'd 2026-12-03)
   once it has reviewed the diff, every CI check is green and every bot comment is fixed or answered, all on the
-  exact head commit, and the merge call passes that commit's SHA so GitHub refuses it if the head moved. Wait for
-  CodeRabbit's full review on that commit, not just its first pass. CodeRabbit reviews once per PR (2026-12-09), so
-  after a contributor pushes changes to code, comment `@coderabbitai review` and wait for that review. A contributor PR that changes CLAUDE.md, AGENTS.md (unless the change fits the PR; connabyss OK'd 2026-12-06),
-  .coderabbit.yaml or anything in .github/ waits for connabyss's OK in his own words on that head.
+  exact head commit, and the merge call passes that commit's SHA so GitHub refuses it if the head moved.
+  CodeRabbit was retired 2026-12-14 (CH); a fork's PR gets no Proof Gate run, so read its diff yourself. A contributor PR that changes CLAUDE.md, AGENTS.md (unless the change fits the PR; connabyss OK'd 2026-12-06),
+  anything in .github/ waits for connabyss's OK in his own words on that head.
 - No PRs, issues or comments on other people's repos unless connabyss picked that repo. Draft the text for them to post.
 - Nothing goes live or public without connabyss's OK: releases, posts, badge or README changes on other sites.
   Publishing a GitHub release uploads to PyPI (`.github/workflows/publish.yml`), so never create one; releases are

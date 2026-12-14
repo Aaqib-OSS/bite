@@ -45,7 +45,7 @@ jobs:
   review:
     uses: connabyss/bite/.github/workflows/proof-gate.yml@main
     with:
-      mode: shadow   # or "enforce"
+      mode: enforce   # or "shadow": practice, writes only to the run summary
     secrets: inherit
     permissions: {contents: read, pull-requests: write, issues: write}
 ```

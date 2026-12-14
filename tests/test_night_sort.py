@@ -21,7 +21,10 @@ import night_sort as so  # noqa: E402
 NOW = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc).timestamp()
 SHA = "a" * 40
 REPO = "connabyss/bite"
-CFG = {"night_sort_repos": [REPO], "dry_run": False, "sort_every_minutes": 30, "quiet_minutes": 0}
+# Most whole-pass tests below were written while CodeRabbit was the reviewer, and still check that path (it comes back
+# with "reviewer": "coderabbit"). Proof Gate, the reviewer since 2026-12-14, has its own tests further down (PG).
+CFG = {"night_sort_repos": [REPO], "dry_run": False, "sort_every_minutes": 30, "quiet_minutes": 0,
+       "reviewer": "coderabbit"}
 
 
 def facts(**over):
@@ -1740,10 +1743,15 @@ def test_proof_gate_state_reads_its_own_check_run_and_never_counts_a_skip_as_a_r
     assert so.proof_gate_state([gate_run("success", name="Not Proof Gate stuff")]) is None
 
 
-def test_until_the_switch_coderabbit_stays_the_reviewer():
+def test_with_no_reviewer_set_proof_gate_is_the_reviewer():
+    # CH retired CodeRabbit on 2026-12-14: a missing CodeRabbit review no longer holds anything
+    bare = {k: v for k, v in CFG.items() if k != "reviewer"}
+    assert so.sort(facts(coderabbit=False, proof_gate="reviewed"), bare)["bucket"] == "merge"
+    waiting = so.sort(facts(coderabbit=True, proof_gate=None), bare)
+    assert waiting["bucket"] == "wait" and "Proof Gate" in waiting["why"]
+    # the old reviewer still works when asked for by name
     f = facts(coderabbit=False, proof_gate="reviewed")
-    assert so.sort(f, CFG)["bucket"] == "wait"
-    assert "CodeRabbit" in so.sort(f, CFG)["why"]
+    assert so.sort(f, CFG)["bucket"] == "wait" and "CodeRabbit" in so.sort(f, CFG)["why"]
 
 
 @pytest.mark.parametrize("state, bucket", [(None, "wait"), ("waiting", "wait"), ("skipped", "hold"),

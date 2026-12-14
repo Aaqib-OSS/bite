@@ -62,7 +62,7 @@ env:
   # beginner issue: only an open "help wanted" one that isn't marked easy or beginner, or nothing at all.
   REGULAR_AT: "3"
   # Files that never ship in a release (a grep -E pattern): a merge that only touches these gets no release line.
-  NOT_SHIPPED: '^(\.github/|tests/|\.coderabbit\.yaml$)'
+  NOT_SHIPPED: '^(\.github/|tests/)'
   # CH 12-13: every line of the thank-you is checked before it is said. Docs and pages are live the moment they
   # merge, so they never "go out in the next release"; nor does a release, version bump or revert PR itself.
   LIVE_NOW: '(^docs/|^playground/|^site/|\.md$)'
@@ -398,11 +398,10 @@ jobs:
               if [ $((issues + prs)) -gt 0 ]; then continue; fi
               # the maintainer already commented or reviewed: a "thanks, I'll review it soon" hello would read backwards
               if grep -qF "$owner_mark" <<<"$said"; then echo "#$number: @$OWNER_LOGIN already replied"; continue; fi
-              # CodeRabbit's review already landed: a cheerful hello squeezed between its findings reads like it missed
-              # them (CH on bite #371). Its quick summary comment doesn't count, only a review with findings.
+              # a maintainer's review already landed: a cheerful hello after it reads backwards
               reviews=$(gh api --paginate "repos/$REPO/pulls/$number/reviews?per_page=100" \
-                --jq ".[] | select(.user.login == \"$OWNER_LOGIN\" or .user.login == \"coderabbitai[bot]\") | .id") || continue
-              if [ -n "$reviews" ]; then echo "#$number: @$OWNER_LOGIN or CodeRabbit already reviewed"; continue; fi
+                --jq ".[] | select(.user.login == \"$OWNER_LOGIN\") | .id") || continue
+              if [ -n "$reviews" ]; then echo "#$number: @$OWNER_LOGIN already reviewed"; continue; fi
               body="Hi @$author, thanks for your first pull request to Bite! 🎉 CI runs the tests on Linux, Windows and macOS, and if anything goes red, the log says why. I'll review it soon.
 
           The [contributing guide]($GUIDE) has the short checklist, and [Discussions]($DISCUSS) is open for any questions.

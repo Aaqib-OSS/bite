@@ -10,7 +10,7 @@ happens if the maintainer can't go on.
 | Maintainer | [@connabyss](https://github.com/connabyss) (CH) | Decides what goes in, reviews and merges pull requests, plans and publishes releases, answers security reports, owns the repo, the PyPI project and the MCP Registry name. |
 | Contributors | anyone ([CONTRIBUTORS.md](CONTRIBUTORS.md)) | Open issues and pull requests. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). |
 | AI helpers | Claude sessions the maintainer runs | Write code, review and fix bot comments, and squash-merge pull requests only under the written rules in [CLAUDE.md](CLAUDE.md) (every check green, every bot comment handled, on the exact commit merged). They never publish a release, change who can see the repo, or merge changes to CLAUDE.md, AGENTS.md or `.github/` from outside contributors without the maintainer's own OK (an AGENTS.md change that fits the pull request is the one exception). |
-| Review bots | CodeRabbit, CodeQL, OpenSSF Scorecard, Bite's own check | Comment on pull requests and scan the code. They advise; they never merge. |
+| Review bots | Proof Gate (our own reviewer), CodeQL, OpenSSF Scorecard, Bite's own check | Comment on pull requests and scan the code. They advise; they never merge. |
 | Security contact | the maintainer | Reads private reports from the [Security tab](https://github.com/connabyss/bite/security/advisories/new) or connabyss.code@proton.me, as [SECURITY.md](SECURITY.md) describes. |
 
 ## How decisions are made

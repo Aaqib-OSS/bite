@@ -49,7 +49,7 @@ label comes off by itself once he comments, reviews, labels, closes or merges, o
 
 - "What needs me?" is one search: [is:open label:doorbell](https://github.com/connabyss/bite/issues?q=is%3Aopen+label%3Adoorbell).
 - No AI and no comments, only that one label, with the workflow's own token. It never runs anyone's code.
-- Bots (CodeRabbit, Dependabot, the repo's own bots) don't ring it. Only activity from the last 26 hours rings it,
+- Bots (Dependabot, the repo's own bots) don't ring it. Only activity from the last 26 hours rings it,
   so an old thread doesn't light up because a bot touched it.
 - A plain push doesn't ring it: a commit's date is whatever the committer typed. Open outside pull requests get a
   full look at every check-in anyway.

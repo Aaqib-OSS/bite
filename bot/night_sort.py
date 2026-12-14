@@ -8,7 +8,7 @@ at every open pull request on night_sort_repos and puts each one in one bucket:
 - fix: one of our own pull requests that a machine can fix: CodeRabbit left an exact ```suggestion block on an open
   thread, a lint check is red, a test check is red, or it's behind main. night_fix.py tries the fix in a sandbox
   and pushes it only if the full test suite passes there. The tests judge, never the model.
-- wait: CI is still running, or the reviewer (CodeRabbit, or Proof Gate once cfg["reviewer"] is "proof_gate")
+- wait: CI is still running, or the reviewer (Proof Gate; CodeRabbit only if cfg["reviewer"] is "coderabbit")
   hasn't reviewed the head yet. Nothing to do but wait.
 - hold: anything a person must decide, with the reason: a draft, a hold label, files only CH may OK (.github/,
   CLAUDE.md, .coderabbit.yaml, releases/, a version bump), a real merge conflict, a red check no machine can fix,
@@ -185,9 +185,9 @@ def is_proof_gate(name):
 
 
 def review_wait(f, cfg):
-    """None when the head commit has had its review, else (bucket, why, needs). The reviewer is CodeRabbit until
-    cfg["reviewer"] is "proof_gate" (the switch, CH's plan 12-13): then only Proof Gate's finished check counts."""
-    if cfg.get("reviewer") != "proof_gate":
+    """None when the head commit has had its review, else (bucket, why, needs). The reviewer is Proof Gate: only its
+    finished check counts. CodeRabbit was retired 2026-12-14; cfg["reviewer"] = "coderabbit" brings the old wait back."""
+    if cfg.get("reviewer") == "coderabbit":
         if f["coderabbit"]:
             return None
         return ("wait", "waiting for CodeRabbit to review the newest commit" if f.get("stale_review")

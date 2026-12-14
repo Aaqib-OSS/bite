@@ -162,12 +162,11 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It applies to you too. These are 
 - Add an `Assisted-by: <tool>` line to the commit message or the pull request. Fill in the template's "How you
   checked it" with the commands you ran, and check its two boxes honestly.
 - When you draft a review of someone's pull request, follow "How we review" in CONTRIBUTING.md.
-- After you open the pull request, read every bot comment, not just the first one: CI,
-  Bite's own check and CodeRabbit (its full review can land minutes after its first pass, and its summary has
-  checks too). Fix what's real or reply saying why not. Push your fixes in one commit, not a drip of small ones.
+- After you open the pull request, read every bot comment: CI, Bite's own check and Proof Gate (our own reviewer:
+  a finding blocks only when the test it wrote fails on your pull request and passes on main). Fix what's real or
+  reply saying why not. Push your fixes in one commit, not a drip of small ones.
 - Don't reply to each review round. Fix what's real in your next push and resolve the threads you fixed. Once the
-  pull request is ready, post at most one reply, covering only the points you didn't fix and why. Tag
-  `@coderabbitai` only when you want it to answer back.
+  pull request is ready, post at most one reply, covering only the points you didn't fix and why.
 - Pull requests are squash-merged, so your branch's commit history doesn't need to be tidy. A conflict caused by
   changes on `main` is the maintainer's to fix, not yours (see "How we review" in CONTRIBUTING.md).
 
