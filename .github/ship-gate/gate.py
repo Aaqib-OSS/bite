@@ -384,8 +384,9 @@ def load_config(path):
 
 def ignored(cfg, page, f):
     for rule in cfg.get("ignore", []):
+        # "match" can name what the summary's "what" column shows (the example text), not only the element path
         if rule.get("page", page) == page and rule.get("check", f["check"]) == f["check"] \
-                and rule.get("match", "") in (f.get("target", "") + " " + f.get("detail", "")):
+                and rule.get("match", "") in " ".join((f.get("target", ""), f.get("example", ""), f.get("detail", ""))):
             return rule.get("why", "ignored in ship-gate.json")
     return None
 

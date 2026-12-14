@@ -19,6 +19,12 @@
       "check": "contrast",
       "match": "bite-catch-phone.svg",
       "why": "False read (12-11): bold colored terminal text on #0d1117 is 6:1 to 16:1 by its own colors (dim grey 8b949e 6.2:1, red ff7b72 7.5:1, yellow e3b341 9.7:1, green 7ee787 12.3:1); the OCR background guess fails on short bold words. The desktop clip reads the same way (\"eee\" 1.3:1)."
+    },
+    {
+      "page": "README",
+      "check": "tap",
+      "match": "PyPI",
+      "why": "The badge rows (PyPI first, then the listing badges): shields are fixed 20 px images, so on a phone each badge link is 24 px tall, under the 44 px goal. They pass the 24 px desktop goal. They are secondary links, and making them 44 px tall would push the payoff down. Added 12-14 with the TensorBlock badge (bite PR 493): one more badge in the row counted as a new problem."
     }
   ]
 }

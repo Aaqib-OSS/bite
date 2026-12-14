@@ -193,3 +193,12 @@ def test_the_saved_page_text_lists_only_pictures_that_get_checked(tmp_path, monk
     home = json.loads((tmp_path / "out" / "findings.json").read_text(encoding="utf-8"))["pages"]["home"]
     assert not home.get("error"), home
     assert home["text"]["phone"]["images"] == [{"src": "diagram.png", "alt": "how it works"}]
+
+
+def test_an_ignore_rule_can_match_the_text_the_summary_shows():
+    # the summary's "what" column is the example text (a badge's "PyPI"), while the target is the element path
+    f = {"check": "tap", "target": "div > p:nth-of-type(2) > a", "example": "PyPI", "detail": "88 x 24 px, needs 44 x 44"}
+    cfg = {"ignore": [{"page": "README", "check": "tap", "match": "PyPI", "why": "badge row"}]}
+    assert gate.ignored(cfg, "README", f) == "badge row"
+    assert gate.ignored(cfg, "other", f) is None
+    assert gate.ignored({"ignore": [{"check": "tap", "match": "Sponsor"}]}, "README", f) is None
