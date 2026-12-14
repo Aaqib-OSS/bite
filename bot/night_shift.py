@@ -91,22 +91,32 @@ def parse_handoff(text):
 
 
 def read_handoff(cfg, gh_for):
-    """The local file first, else the owner's newest marked comment on the handoff issue."""
+    """The local file first while it's readable and not expired, else the owner's newest marked comment on the
+    handoff issue (an old or broken local file must not hide a newer handoff left there), else the local one."""
     local = HERE / HANDOFF_FILE
-    if local.exists():
-        return parse_handoff(local.read_text(encoding="utf-8"))
+    try:
+        mine = parse_handoff(local.read_text(encoding="utf-8")) if local.exists() else None
+    except (OSError, UnicodeDecodeError):
+        mine = None  # an unreadable local file must not hide the issue's handoff either
+    if mine and mine["until"] > time.time():
+        return mine
     where = cfg.get("night_shift_issue") or {}
     repo, number = str(where.get("repo", "")), int(where.get("number") or 0)
     if not REPO.fullmatch(repo) or number <= 0:
-        return None
+        return mine
     owner = repo.split("/")[0].lower()
-    comments = gh_for(repo).pages(f"/repos/{repo}/issues/{number}/comments", PAGES)
-    if len(comments) >= PAGES * 100:  # the newest handoff may be past what it read: an older one isn't the owner's word
-        raise ValueError(f"{repo}#{number} has more comments than night shift reads; start a fresh handoff issue")
+    try:
+        comments = gh_for(repo).pages(f"/repos/{repo}/issues/{number}/comments", PAGES)
+        if len(comments) >= PAGES * 100:  # the newest handoff may be past what it read: an older one isn't the owner's word
+            raise ValueError(f"{repo}#{number} has more comments than night shift reads; start a fresh handoff issue")
+    except (urllib.error.URLError, OSError, ValueError):
+        if mine:
+            return mine  # an expired local handoff still lets its ending run (watches handed back to Claude)
+        raise
     for c in reversed(comments):
         if (c.get("user") or {}).get("login", "").lower() == owner and HANDOFF_MARK in (c.get("body") or ""):
-            return parse_handoff(c["body"])
-    return None
+            return parse_handoff(c["body"]) or mine
+    return mine
 
 
 class MergeOnly:

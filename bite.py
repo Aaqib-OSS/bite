@@ -996,11 +996,41 @@ def guess_test_command(folder: Path) -> str:
     tests = [*f.glob("test_*.py"), *f.glob("test*/test_*.py"), *f.glob("*/tests/test_*.py"), *f.glob("test*/**/test_*.py")]
     if configured or tests:
         # pytest also runs *_test.py files, which unittest's discovery (test*.py) never finds
-        pytest_named = [*f.glob("*_test.py"), *f.glob("test*/**/*_test.py"), *f.glob("*/tests/*_test.py")]
+        pytest_named = pytest_named_files(f)
         if not configured and not pytest_named and unittest_only(tests, f) and not pytest_installed(py):
             return py + " -m unittest"  # plain unittest tests and no pytest here: Python's own runner runs them
         return py + " -m pytest -q"
     return ""
+
+
+SKIP_DIRS = {".git", "node_modules", "site-packages", "__pycache__"}
+
+
+def pytest_named_files(root: Path) -> list:
+    """Every *_test.py in the project at any depth (pytest finds them there, unittest never does), without walking
+    into virtualenvs (a folder with pyvenv.cfg, whatever its name) or installed dependencies."""
+    import os as _os
+    found = []
+    for here, dirs, files in _os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")
+                   and not (Path(here) / d / "pyvenv.cfg").is_file()]
+        found += [Path(here) / n for n in files if n.endswith("_test.py")]
+    return found
+
+
+def _unittest_class(name, local, seen=()):
+    """Whether a base class name is a unittest TestCase: TestCase itself, or a class named like one
+    (MyTestCase, imported from elsewhere) unless this file defines it itself without a TestCase base. Only a bare
+    name can be this file's own class."""
+    name = name.strip()
+    if "." in name:  # helpers.Base is some other module's class, never this file's Base
+        last = name.split(".")[-1]
+        return last == "TestCase" or last.endswith("TestCase")
+    if name == "TestCase":
+        return True
+    if name in local and name not in seen:
+        return any(_unittest_class(b, local, (*seen, name)) for b in local[name])
+    return name.endswith("TestCase") and name not in local
 
 
 def unittest_only(tests, root: Path) -> bool:
@@ -1014,11 +1044,13 @@ def unittest_only(tests, root: Path) -> bool:
             text = t.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if re.search(r"^\s*(import|from)\s+pytest\b", text, re.M):
-            return False
+        if re.search(r"^\s*(from\s+pytest\b|import\s+(?:[\w.]+\s*,\s*)*pytest\b)", text, re.M):
+            return False  # also "import unittest, pytest"
         if re.search(r"^(?:async\s+)?def\s+test", text, re.M):
             return False  # a bare test function: unittest skips it, so its result would go missing
-        if any("TestCase" not in (bases or "") for bases in re.findall(r"^class\s+Test\w*\s*(?:\((.*?)\))?\s*:", text, re.M)):
+        local = {n: [b for b in (bases or "").split(",") if b.strip()]
+                 for n, bases in re.findall(r"^class\s+(\w+)\s*(?:\((.*?)\))?\s*:", text, re.M)}
+        if any(not any(_unittest_class(b, local) for b in local[n]) for n in local if n.startswith("Test")):
             return False  # a plain pytest-style Test class: unittest skips it too
         if not re.search(r"^\s*(import|from)\s+unittest\b", text, re.M):
             return False  # a bare pytest-style test file: only pytest finds its tests

@@ -34,11 +34,8 @@ from pathlib import Path
 import night_sort
 import night_suggest
 
-NEVER_TOUCH = re.compile(r"(^|/)(\.github/|CLAUDE\.md$|\.coderabbit\.yaml$|releases/)|\.out$")
-TEST_FILE = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.[a-z]+$|[^/]*\.test\.[a-z]+$)")
-# files that steer the test run itself: a test fix may not touch them, or it could quietly weaken the judge
-TEST_SETUP = re.compile(r"(^|/)(conftest\.py|\.?pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|package\.json|"
-                        r"\.bite\.ini|Makefile|noxfile\.py)$")
+# shared with the handoff's suggestion route (night_suggest.py), so both refuse the same files
+NEVER_TOUCH, TEST_FILE, TEST_SETUP = night_suggest.NEVER_TOUCH, night_suggest.TEST_FILE, night_suggest.TEST_SETUP
 # keys that never reach the code under test
 SECRET_ENV = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD)", re.I)
 MAX_TRIES = 2
@@ -169,6 +166,8 @@ def allowed(paths, kind, pr_files):
             return path
         if kind in ("test", "notes") and (TEST_FILE.search(path) or TEST_SETUP.search(path) or path not in pr_files):
             return path
+        if kind == "suggest" and night_suggest.off_limits(path):
+            return path  # review text applied with no one looking may not change the tests that judge it
     return None
 
 
@@ -240,10 +239,13 @@ def fix(f, verdict, gh, token, cfg, ask, log, stopped, st, runner=run):
         return None  # no full test command on this PC: nothing may be pushed untested
     if (kind == "test" and not cfg_repo.get("model_fix")) or (kind == "notes" and not cfg_repo.get("notes_fix")):
         return None  # model-written code runs beside the app key: only where CH turned it on for that repo
+    if kind == "suggest" and all(night_suggest.off_limits(s["path"]) for s in f.get("suggestions") or []):
+        return None  # only protected files suggested: nothing it may try, and a later safe suggestion stays eligible
     with Sandbox(repo, f["branch"], f["sha"], token, cfg.get("night_fix_dir"), runner) as box:
         why = ""
         if kind == "suggest":
-            for path in sorted({s["path"] for s in f["suggestions"]}):
+            for path in sorted({s["path"] for s in f["suggestions"]} - {s["path"] for s in f["suggestions"]
+                                                                       if night_suggest.off_limits(s["path"])}):
                 new = night_suggest.apply(box.read(path), [s for s in f["suggestions"] if s["path"] == path])
                 if new is not None:
                     box.write(path, new)

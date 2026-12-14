@@ -16,6 +16,7 @@ checked to sit right on the head it expected, and a put-back that stops halfway 
 A dry run writes nothing, watches included.
 """
 import base64
+import fnmatch
 import re
 import urllib.error
 
@@ -25,6 +26,38 @@ GREEN = {"success", "skipped", "neutral"}
 OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})suggestion\b[^\n]*$")
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[a-z0-9_.-]+/[a-z0-9_.-]+")
+NEVER_TOUCH = re.compile(r"(^|/)(\.github/|CLAUDE\.md$|\.coderabbit\.yaml$|releases/)|\.out$")
+# Every test-file name Bite itself knows (bite.DEFAULT_TEST_FILES, copied: the PC copy of these bots runs without
+# bite.py; a test keeps the two lists the same). A pattern with a slash names a whole folder.
+TEST_GLOBS = ["test_*", "*_test.*", "test.*", "tests.*", "*.test.*", "*.spec.*", "*_spec.*",
+              "tests/*", "test/*", "__tests__/*", "spec/*",
+              "*tests.cs", "*test.cs", "*tests.fs", "*test.fs", "*.tests/*", "*.test/*",
+              "*test.java", "*tests.java", "*test.kt", "*tests.kt",
+              "*test/java/*", "*test/kotlin/*",
+              "jest.config.*", "vitest.config.*", "vitest.workspace.*", "playwright.config.*", "karma.conf.*"]
+
+
+class _TestNames:
+    """Matches a path the way bite.is_test_file does, with .search() so it reads like the regexes beside it."""
+
+    def search(self, path):
+        rel = str(path).replace("\\", "/").lower()
+        name = rel.rsplit("/", 1)[-1]
+        tails = ["/".join(rel.split("/")[i:]) for i in range(rel.count("/") + 1)]
+        return any(fnmatch.fnmatchcase(name, g) if "/" not in g else any(fnmatch.fnmatchcase(t, g) for t in tails)
+                   for g in TEST_GLOBS)
+
+
+TEST_FILE = _TestNames()
+# files that steer the test run itself: a fix may not touch them, or it could quietly weaken the judge
+TEST_SETUP = re.compile(r"(^|/)(conftest\.py|\.?pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|package\.json|"
+                        r"\.bite\.ini|Makefile|noxfile\.py|"
+                        r"(jest\.config|vitest\.config|vitest\.workspace|playwright\.config|karma\.conf)\.[a-z]+)$")
+
+
+def off_limits(path):
+    """A file review text may never change with no one looking: the tests and their setup, and CH-only files."""
+    return bool(NEVER_TOUCH.search(path) or TEST_FILE.search(path) or TEST_SETUP.search(path))
 
 
 class Moved(ValueError):
@@ -89,15 +122,16 @@ def apply(text, sugs):
     one points past the end. Pure, for the tests."""
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.split(nl)
+    real = len(lines) - 1 if text.endswith(nl) else len(lines)  # a last newline isn't a line of its own
     taken = set()
     for s in sugs:
         span = set(range(s["start"], s["end"] + 1))
-        if s["start"] < 1 or s["end"] > len(lines) or s["start"] > s["end"] or span & taken:
+        if s["start"] < 1 or s["end"] > real or s["start"] > s["end"] or span & taken:
             return None
         taken |= span
     for s in sorted(sugs, key=lambda s: -s["start"]):
         new = s["text"][:-1] if s["text"].endswith("\n") else s["text"]
-        lines[s["start"] - 1:s["end"]] = new.split("\n") if new else []
+        lines[s["start"] - 1:s["end"]] = new.split("\n") if s["text"] else []  # "\n" is one blank line, "" deletes
     return nl.join(lines)
 
 
@@ -152,8 +186,13 @@ def start(gh, item, owner, never, log, stopped, rec):
         return False
     sugs = suggestions(gh.pages(f"/repos/{repo}/pulls/{pr}/comments"), sha)
     branch = p["head"]["ref"]
-    if not sugs or branch == (p.get("base") or {}).get("ref"):
+    if branch == (p.get("base") or {}).get("ref"):
         return False
+    for path in sorted({x["path"] for x in sugs if off_limits(x["path"])}):
+        log(f"night shift: a suggestion on {repo}#{pr} would change {path} (tests or a protected file), skipped")
+    sugs = [x for x in sugs if not off_limits(x["path"])]
+    if not sugs:
+        return None  # nothing it may apply on this commit yet: look again next pass
     rec.update(branch=branch, head=sha)
     for path in sorted({s["path"] for s in sugs}):
         got = gh.get(f"/repos/{repo}/contents/{path}?ref={rec['head']}")
@@ -244,7 +283,8 @@ def run(gh_for, items, st, owner, never, dry_run, log, stopped):
             break
         rec = {"repo": item["repo"], "pr": item["pr"], "branch": None, "head": item["sha"], "files": {}}
         try:
-            start(gh_for(item["repo"]), item, owner, never, log, stopped, rec)
+            if start(gh_for(item["repo"]), item, owner, never, log, stopped, rec) is None:
+                continue  # nothing to apply yet, so not done
         except ERRORS as e:
             log(f"~ night shift: suggestions on {item['repo']}#{item['pr']} stopped this pass: {e}")
             if not rec["files"]:
