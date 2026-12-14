@@ -16,12 +16,12 @@ RECENT = str(Path(__file__).resolve().parent.parent / "recent.py")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
 
 
-def repo(root, runs, fixed_at_the_end=False, extra=""):
+def repo(root, runs, fixed_at_the_end=False, extra="", needs=" import built  # noqa: F401"):
     root.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     # The test needs a file a build step would make (built.py): Bite's copies don't have it, so every run fails.
     test = (f"def test_shop():\n    with open({str(runs)!r}, 'a') as f:\n        f.write('x')\n"
-            "    import built  # noqa: F401\n    from shop import total\n    assert total([1]) == 1\n")
+            f"   {needs}\n    from shop import total\n    assert total([1]) == 1\n")
     steps = [("Start", {"shop.py": "def total(xs):\n    return sum(xs)\n", "test_shop.py": test})]
     for i in range(8):
         steps.append((f"Fix total rounding, case {i}", {"shop.py": f"def total(xs):\n    return round(sum(xs), {i + 2})\n"}))
@@ -68,4 +68,14 @@ def test_a_missing_pytest_plugin_says_install_it_not_fix_the_tests(tmp_path):
     commits, log = bite(repo(tmp_path / "shop", tmp_path / "runs.txt", extra=" --reruns 1"))
     assert "Your tests already fail before Bite changes anything" in log, log
     assert "pip install pytest-rerunfailures" in log and "Install what's missing first, then run Bite again." in log, log
+    assert "Fix the tests first." not in log, log
+
+
+def test_a_project_that_must_be_installed_first_says_so(tmp_path):
+    # pallets/click's tests read click's own installed version. On a fresh clone that fails with
+    # "No package metadata was found for click", and "Fix the tests first" sent people the wrong way.
+    needs = ' from importlib.metadata import version; version("shopkit")'
+    commits, log = bite(repo(tmp_path / "shop", tmp_path / "runs.txt", needs=needs))
+    assert "Your tests already fail before Bite changes anything" in log, log
+    assert "Its tests need the project itself installed" in log and "pip install -e . in its folder" in log, log
     assert "Fix the tests first." not in log, log

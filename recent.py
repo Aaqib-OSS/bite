@@ -1154,6 +1154,17 @@ def fail_why(run: dict) -> str:
     return ((f"{who} failed" + (f": {err}" if err else "")) if who else err or run["why"])[:160]
 
 
+def setup_hint(why: str) -> str:
+    """What to do first when the tests fail before Bite changes anything. A project whose tests read its own
+    installed version (click: "No package metadata was found for click") fails until it is installed itself."""
+    m = re.search(r"No package metadata was found for ([\w.-]+)", why)
+    if m or "PackageNotFoundError" in why:  # the reason is often cut short before the package's name
+        name = f" ({m.group(1).rstrip('.')} isn't)" if m else ""
+        return (f"Its tests need the project itself installed{name}: run python -m pip install -e . in its "
+                "folder, then run Bite again. ")
+    return "Install what's missing first, then run Bite again. " if "isn't installed" in why else "Fix the tests first. "
+
+
 def tests_pass_at(root: Path, sha: str, cfg) -> tuple[bool, str]:
     """Whether the tests pass on a copy of the project at sha, and what broke when they don't."""
     folder = export(root, sha, cfg)
@@ -3904,8 +3915,7 @@ def main(argv=None):
         left = [c for c in todo if not c.get("undo")]
         print(f"\nYour tests already fail before Bite changes anything, on the newest commit too ({red['head']}).\n"
               f"Bite stopped here instead of checking the other {len(left)}: every check would fail the same way. "
-              + ("Install what's missing first, then run Bite again. " if "isn't installed" in red["head"] else
-                 "Fix the tests first. ")
+              + setup_hint(red["head"])
               + "If they pass on your own computer, Bite may be running them differently: set "
               f"test_command in .bite.ini ({SETUP_LINK}). Bite ran: {bite.tests_cmd(cfg)}", flush=True)
         todo = [c for c in todo if c.get("undo")]
