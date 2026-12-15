@@ -275,6 +275,13 @@ def cmd_find(args) -> int:
         pr = {**pr, "head": {**pr["head"], "sha": at}}
     else:
         diff = http("GET", f"{API}/repos/{repo}/pulls/{number}", token, accept="application/vnd.github.diff")
+    # both sides of each header: a code file renamed to README.md is not "just docs" (Proof Gate, PR 510)
+    if docs_only([n for pair in re.findall(r"(?m)^diff --git a/(\S+) b/(\S+)", diff) for n in pair]):
+        Path(args[1]).write_text(json.dumps({"pr": number, "head": pr["head"]["sha"], "base": pr["base"]["sha"],
+                                             "findings": [], "models": [], "left_out": [], "chunks": 0,
+                                             "error": None, "docs_only": True}, indent=1), encoding="utf-8")
+        print("docs only: no model call, nothing a test can prove")
+        return 0
     base_cfg_root = Path(os.environ.get("PROOF_GATE_CONFIG_ROOT", "."))
     cfg = load_config(base_cfg_root)
     rules_path = base_cfg_root / cfg.get("rules_file", "AGENTS.md")
@@ -438,7 +445,10 @@ def render(found: dict, proofs: list, shadow: bool, run_url: str, lang: str) -> 
         (proven if p["verdict"] == "proven" else notes).append((n, f, p))
     models = sorted(set(found.get("models", [])))
     lines = [MARK, "### Proof Gate"]
-    if found.get("error") and not found.get("findings"):
+    if found.get("docs_only"):
+        lines += ["", DOCS_NOTE]
+        blocking = 0
+    elif found.get("error") and not found.get("findings"):
         # one plain line for strangers; the raw reasons stay in the run's log
         lines += ["", "Couldn't reach a reviewer this time, so this check stays red until it can review. It tries "
                       "again on the next push."]
@@ -627,6 +637,39 @@ def touches_github_folder(repo: str, number: int, token: str) -> bool:
     return True
 
 
+# Words and pictures only: no test can fail on them, so Proof Gate spends no model call (12-15: a free reviewer
+# read iannini25's Spanish README, PR 506, for bugs). Docs that tests read still get bite's own tests in CI.
+DOCS_ONLY = re.compile(r"\.(md|markdown|rst|txt|adoc)$|\.(svg|png|jpe?g|gif|webp)$|(^|/)(LICENSE|NOTICE|AUTHORS)(\.(md|txt|rst))?$",
+                       re.I)
+
+
+def docs_only(names) -> bool:
+    """True when every changed file is prose or a picture (and there is at least one)."""
+    names = [n for n in names if n]
+    # a requirements*.txt (or any runner setup file) changes how the tests run: never "just docs" (Proof Gate, PR 510)
+    return bool(names) and all(DOCS_ONLY.search(n) and not RUN_SETUP.search(n) for n in names)
+
+
+def pr_files(repo: str, number: int, token: str):
+    """Every file the pull request changes (old names of moved files too), or None if they can't all be listed."""
+    out = []
+    for page in range(1, 31):  # GitHub lists at most 3,000 files
+        files = http("GET", f"{API}/repos/{repo}/pulls/{number}/files?per_page=100&page={page}", token)
+        if not isinstance(files, list) or (page == 1 and not files):
+            return None
+        out += [str(f.get(k) or "") for f in files for k in ("filename", "previous_filename") if f.get(k)]
+        if len(files) < 100:
+            return out
+    return None
+
+
+DOCS_NOTE = "**No proven bugs** · docs only: nothing here a test can prove, so no reviewer read it · $0"
+
+# A fork's review that didn't happen is our gap, never the contributor's: the status waits (yellow), not red.
+OUR_SIDE = ("Proof Gate couldn't review this one. That's on our side, not yours: there's nothing for you to fix. A "
+            "maintainer reads it by hand.")
+
+
 CANT_VOUCH = ("This pull request changes files that can change how its own test run works (`.github/` or a test "
               "runner's setup, like `conftest.py` or `package.json`), so Proof Gate can't vouch for it. A maintainer "
               "reads it instead.")
@@ -648,7 +691,10 @@ def cmd_fork_post(args) -> int:
         return 0
     number = pr["number"]
     cfg = load_config(Path(os.environ.get("PROOF_GATE_CONFIG_ROOT", ".")))
-    if touches_github_folder(repo, number, token):
+    ours = False  # the review didn't happen through no fault of the fork's: wait, never red
+    if docs_only(pr_files(repo, number, token) or []):
+        body, code = render({"pr": number, "docs_only": True}, [], mode != "enforce", run_url, cfg["language"])
+    elif touches_github_folder(repo, number, token):
         body = "\n".join([MARK, "### Proof Gate", "", f"**Can't vouch for this one** · {CANT_VOUCH}", "",
                           f"<sub>Proof Gate is this project's own reviewer: free models find, Actions prove. "
                           f"[This run]({run_url}) · [How it works](https://github.com/connabyss/bite/blob/main/"
@@ -673,6 +719,13 @@ def cmd_fork_post(args) -> int:
             proofs = [{"n": n, "verdict": "not run"} for n, f in enumerate(found.get("findings", []), 1) if f.get("test")]
         proofs = fair_check(found, proofs)
         body, code = render(found, proofs, mode != "enforce", run_url, cfg["language"])
+        if found.get("error") and not found.get("findings"):
+            # main's side never read it (no findings for this commit, or no model answered): our gap
+            body = "\n".join([MARK, "### Proof Gate", "", OUR_SIDE, "",
+                              f"<sub>Proof Gate is this project's own reviewer: free models find, Actions prove. "
+                              f"[This run]({run_url}) · [How it works](https://github.com/connabyss/bite/blob/main/"
+                              f"docs/proof-gate.md)</sub>"]) + "\n"
+            ours = True
         if gap:
             # a fork's own run could withhold or garble its results to dodge a finding: that's never a pass
             body = body.replace("\n<sub>Proof Gate is", "\n" + FORK_GAP + "\n\n<sub>Proof Gate is", 1)
@@ -687,8 +740,9 @@ def cmd_fork_post(args) -> int:
         upsert_comment(repo, number, token, body)
     except urllib.error.HTTPError as e:
         print(f"couldn't post the comment (HTTP {e.code}); it's in this run's summary")
-    state = "failure" if code else "success"
-    desc = "Can't vouch: changes how its tests run" if CANT_VOUCH in body else (
+    state = "pending" if ours else "failure" if code else "success"
+    desc = "Not reviewed: on our side, not yours" if ours else "Docs only: nothing to prove" if (
+        DOCS_NOTE in body) else "Can't vouch: changes how its tests run" if CANT_VOUCH in body else (
         "The fork's test results were missing" if FORK_GAP in body else
         "A proven bug, or the review didn't finish" if code else "No proven bugs")
     http("POST", f"{API}/repos/{repo}/statuses/{sha}", token,

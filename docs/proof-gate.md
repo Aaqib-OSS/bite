@@ -18,6 +18,9 @@ rule as Bite: **a claim counts only when a test proves it.**
 
 **Only a proven bug fails the check.** A note never blocks a merge, however sure the model sounds.
 
+A pull request that only changes prose or pictures (`.md`, `.txt`, images and the like) skips the model: no test can
+fail on it, so the comment says "docs only" and the check passes.
+
 | What the test does | Result |
 |---|---|
 | Fails on the pull request, passes on the base (or the code is new) | **Proven**: blocks |
@@ -84,7 +87,10 @@ Each repo says how to set up and run a test in `.github/proof-gate.json` (`setup
   `pytest.ini`, `pyproject.toml`, `package.json` and the like), could change how its own run works, so it never gets
   a pass: the status says Proof Gate can't vouch for it, and a person reads it. Proof Gate finds bugs; it isn't a
   security check, so a maintainer still reads every fork's diff before merging. A first-time contributor's run
-  waits for a maintainer's "Approve and run", as always.
+  waits for a maintainer's "Approve and run", as always. When `main`'s side couldn't read a fork's diff (no model answered,
+  or its job didn't run), that's our gap, not the contributor's: the status stays yellow ("Not reviewed: on our side,
+  not yours") instead of red, and a maintainer reads it by hand. The `main`-side job needs `pull_request_target`,
+  which GitHub turns off by default on public repositories; the repository's Actions settings have to allow it.
 - **A bug counts as proven only with a clean comparison.** The test has to fail on an assertion (not a crash) on the
   pull request, twice, and pass on the base. A test that only calls code the pull request adds has nothing on the
   base to compare with, so it stays a hunch: it could be asking new code for a rule the pull request never promised.
