@@ -35,3 +35,17 @@ def test_the_phone_clips_show_text_at_12_px_or_more(tmp_path):
         subprocess.run([sys.executable, str(root / script), str(out), "--phone"], check=True, capture_output=True)
         # (a Windows checkout may turn the committed file's line ends into CRLF)
         assert out.read_text(encoding="utf-8") == (root / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def test_both_clips_use_the_shared_theme_and_its_readable_colors(tmp_path):
+    # CH 12-15: every picture on his repos shares one look (.github/theme.py, copied from connabyss/connabyss)
+    import re
+    sys.path.insert(0, str(SCRIPT.parent.parent / ".github"))
+    import theme
+    for script in ("make_catch_svg.py", "make_demo_svg.py"):
+        out = tmp_path / (script + ".svg")
+        subprocess.run([sys.executable, str(SCRIPT.parent / script), str(out)], check=True, capture_output=True)
+        svg = out.read_text(encoding="utf-8")
+        assert f'fill="{theme.GROUND}"' in svg and "#0d1117" not in svg
+        for color in set(re.findall(r'<(?:text|tspan)[^>]*fill="(#[0-9a-f]{6})"', svg)):
+            assert theme.contrast(color) >= 4.5, (script, color)

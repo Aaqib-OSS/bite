@@ -12,8 +12,12 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from svg_wrap import PHONE_COLS, wrap  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github"))
+import theme  # noqa: E402  the shared look of every picture (copied from connabyss/connabyss)
+
 W, LH, PAD, TOP, CW = 860, 22, 18, 44, 8.4  # CW: one character's width at 14px monospace
-G, Y, D, T = "#7ee787", "#e3b341", "#8b949e", "#e6edf3"
+# pass green and warning yellow stay terminal colors; the rest come from the shared theme (all >= 4.5:1)
+G, Y, D, T = "#7ee787", "#e3b341", theme.MUTED, theme.TITLE
 LOOP = 19.0  # results are all up by ~6s, then held ~12s so they can be read
 CMD, TYPE_AT, TYPE_STEP = "bite --demo", 0.6, 0.09
 RUN_FROM, RUN_TO = 2.3, 4.0  # spinner turns while the tests run
@@ -68,9 +72,12 @@ out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBo
        "<title>bite --demo: one fix has a test that notices it, the other has none</title>",
        "<style>text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;"
        "font-size:14px;white-space:pre}</style>",
-       f'<rect width="{W}" height="{H}" rx="10" fill="#0d1117"/>',
-       '<circle cx="22" cy="20" r="6" fill="#ff5f57"/><circle cx="42" cy="20" r="6" fill="#febc2e"/>'
-       '<circle cx="62" cy="20" r="6" fill="#28c840"/>']
+       f"<defs>{theme.svg_defs(W, H)}</defs>",
+       f'<g clip-path="url(#sc)">{theme.svg_ground(W, H)}</g>',
+       theme.svg_frame(W, H),
+       # a small black sun where the window buttons would be, like the profile's avatar
+       '<circle cx="23" cy="20" r="7" fill="#de2878"/><circle cx="27" cy="20" r="7" fill="#28d6e2"/>'
+       '<circle cx="25" cy="20" r="6.5" fill="#040a08" stroke="#c4eed6" stroke-width="1.6"/>']
 
 # Prompt, then the command typed one character at a time (each at a fixed x, so the cursor lines up).
 out.append(f'<text x="{PAD}" y="{y(0)}" fill="{G}">$</text>')

@@ -86,3 +86,16 @@ jobs:
       - env:
           FRONT_DESK_OFF: ${{ vars.FRONT_DESK_OFF }}
         run: python3 .github/room_guard.py
+  same-look:
+    # .github/theme.py is a copy from connabyss/connabyss (the profile owns the shared look of every picture).
+    # A copy that drifts would draw this README's terminal clips in a different look, so this fails until they match.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: theme.py matches connabyss/connabyss main
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/connabyss/connabyss/main/.github/scripts/theme.py -o /tmp/theirs
+          cmp -s .github/theme.py /tmp/theirs || { echo "::error file=.github/theme.py::differs from connabyss/connabyss .github/scripts/theme.py; copy it over byte for byte"; exit 1; }

@@ -12,7 +12,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from svg_wrap import PHONE_COLS, wrap  # noqa: E402
 
-G, Y, D, T, R, B = "#7ee787", "#e3b341", "#8b949e", "#e6edf3", "#ff7b72", "#79c0ff"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github"))
+import theme  # noqa: E402  the shared look of every picture (copied from connabyss/connabyss)
+
+# pass green and warning yellow stay terminal colors; the rest come from the shared theme (all >= 4.5:1)
+G, Y, D, T, R, B = "#7ee787", "#e3b341", theme.MUTED, theme.TITLE, theme.ALERT, theme.LINK
 LH, PAD, TOP, CW = 22, 18, 44, 8.4  # CW: one character's width at 14px monospace
 TYPE_STEP = 0.045
 
@@ -37,9 +41,12 @@ def write(path, title, lines, loop, width=860):
            f"<title>{escape(title)}</title>",
            "<style>text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace;"
            "font-size:14px;white-space:pre}</style>",
-           f'<rect width="{width}" height="{h}" rx="10" fill="#0d1117"/>',
-           '<circle cx="22" cy="20" r="6" fill="#ff5f57"/><circle cx="42" cy="20" r="6" fill="#febc2e"/>'
-           '<circle cx="62" cy="20" r="6" fill="#28c840"/>']
+           f"<defs>{theme.svg_defs(width, h)}</defs>",
+           f'<g clip-path="url(#sc)">{theme.svg_ground(width, h)}</g>',
+           theme.svg_frame(width, h),
+           # a small black sun where the window buttons would be, like the profile's avatar
+           '<circle cx="23" cy="20" r="7" fill="#de2878"/><circle cx="27" cy="20" r="7" fill="#28d6e2"/>'
+           '<circle cx="25" cy="20" r="6.5" fill="#040a08" stroke="#c4eed6" stroke-width="1.6"/>']
     for i, line in enumerate(lines):
         t = line[0]
         if len(line) == 3:  # a typed command
@@ -78,7 +85,7 @@ L = [
     (0.0, []),
     (3.4, [("# Bite's test of the claim: resolve a doc, drop it. Its cache entry should go too.", D, 0)]),
     (4.2, "$", c2),
-    (typed_until(4.2, c2) + 0.4, [("FAILED", "#ff7b72", 1), (" test_cache_entry_removed_after_doc_gc - ", T, 0), ("assert 1 == 0", "#ff7b72", 1)]),
+    (typed_until(4.2, c2) + 0.4, [("FAILED", R, 1), (" test_cache_entry_removed_after_doc_gc - ", T, 0), ("assert 1 == 0", R, 1)]),
     (0.0, []),
     (6.9, [("The leak was still there. Drop 20,000 documents and all 20,000 stay in the cache.", Y, 1)]),
     (7.8, [("Reported as prosemirror-py #335. The tested fix, #336, was merged.", T, 0)]),
