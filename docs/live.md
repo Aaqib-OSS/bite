@@ -85,8 +85,8 @@ once, then gave the warning. Gemini CLI isn't covered yet; use `bite mcp` there.
 
 `bite mcp` gives your coding AI the same free check as a tool it can call, `check_fix`, through MCP, the plug most
 coding AIs share. Its description tells the AI to call it after fixing a bug and before saying "fixed". If no test
-notices the change, the AI is told to add one that fails without it. No API key; it works in a copy, so your code
-is never changed (Bite keeps its own settings in `.git/bite/`). It needs Bite 0.8.0 or newer ([Updating Bite](install.md#updating-bite)).
+notices the change, the AI is told to add one that fails without it. No API key; it works in a copy, so Bite itself
+never changes your code (your tests still run with your rights; Bite keeps its own settings in `.git/bite/`). It needs Bite 0.8.0 or newer ([Updating Bite](install.md#updating-bite)).
 
 Add it once, in the place your coding AI keeps its MCP servers:
 

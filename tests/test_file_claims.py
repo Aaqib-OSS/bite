@@ -10,7 +10,10 @@ ROOT = Path(__file__).resolve().parent.parent
 READ_BY_USERS = ["README.md", "AGENTS.md", "bite_mcp.py", *[str(p.relative_to(ROOT)) for p in sorted(
     [*ROOT.glob("docs/**/*.md"), *ROOT.glob("skills/**/*.md"), *ROOT.glob("plugin*/**/*.md")])]]
 TOUCH = re.compile(r"never touch\w*\s+(?:the user's|your)\s+(?:files|working tree|project)"
-                   r"|(?:files|working tree|project)\s+(?:are|is)\s+never\s+touched", re.I)
+                   r"|(?:files|working tree|project)\s+(?:are|is)\s+never\s+touched"
+                   # The copy isn't a sandbox: the project's tests run with the user's rights and can write outside
+                   # it. Only Bite's own steps never change the user's code, so say "Bite itself" / "Bite's own steps".
+                   r"|(?:code|files)\s+(?:are|is)\s+never\s+changed|\bit never changes (?:your|the user's) files", re.I)
 
 
 def test_nothing_promises_bite_never_touches_the_users_files():
@@ -22,3 +25,9 @@ def test_nothing_promises_bite_never_touches_the_users_files():
 def test_the_skill_says_what_bite_writes():
     text = (ROOT / "skills" / "bite-verify-fix" / "SKILL.md").read_text(encoding="utf-8")
     assert ".git/bite/" in text and "bite_proof/" in text
+
+
+def test_the_skill_says_the_tests_run_with_the_users_rights():
+    text = (ROOT / "skills" / "bite-verify-fix" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Bite\nitself never changes" in text or "Bite itself never changes" in text
+    assert "user's rights" in text

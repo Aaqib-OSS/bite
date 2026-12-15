@@ -34,7 +34,7 @@ project's code and run with your user's rights. Details: [security-design.md](se
 2. **Find the commits** (`recent.commits`): the last 40 that changed code and claim a fix, or all of them with
    `--any`.
 3. **Copy the project** (`recent.export`): `git archive` of each commit into a fresh folder, with submodules
-   and LFS files put back. Your code is never changed; Bite's own files go in `bite_proof/` and `.git/bite/`.
+   and LFS files put back. Bite's own steps never change your code (your tests run with your rights); Bite's own files go in `bite_proof/` and `.git/bite/`.
 4. **Take the change out** (`recent.take_out`) in the copy, only in the language the tests run, and run the tests
    (`bite.run_tests`). If they still pass, no test guards the change. Failed tests are rerun alone first when
    their names can be read safely (`recent.only_these`), which saves whole-suite runs.

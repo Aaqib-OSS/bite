@@ -39,7 +39,7 @@ a Stop hook that does exactly that ([docs/live.md](https://github.com/connabyss/
 ## What it runs, reads and sends
 
 - `bite live` runs your project's own test command, twice per check: once as is and once with the change taken
-  out. The tests run in a temporary copy of the project, so your files are never changed. Tests run with your
+  out. The tests run in a temporary copy of the project, so Bite itself never changes your files. Tests run with your
   user's rights; set `contain_command` in `.bite.ini` to run them inside Docker with no network.
 - It reads your git history and the files that changed since the last commit.
 - It writes a small state file inside your `.git` folder (`.git/bite/live.json`).

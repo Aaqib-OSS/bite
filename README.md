@@ -26,8 +26,8 @@ It takes each fix back out of a copy of your project and runs your tests. Free, 
 
 ## Try it now
 
-Free, no key, and it never changes your files. You need Python 3.10 or newer and git. Paste these two lines into
-any terminal (PowerShell, cmd, Terminal):
+Free, no key, and Bite's own steps never change your files (your own tests still run as you, as they always do). You need
+Python 3.10 or newer and git. Paste these two lines into any terminal (PowerShell, cmd, Terminal):
 
 ```
 python -m pip install bite-check
@@ -88,7 +88,8 @@ Bite names that fix, so you can tell your AI: "add a test that fails without thi
 ```
 
 > **Bite does this:** takes each recent fix back out of a copy of your project, runs your tests, and tells you
-> whether any test noticed. It never changes your files or pushes anything.
+> whether any test noticed. Bite's own steps never change your files or push anything;
+> your own tests still run as you, as they always do.
 >
 > **You decide that:** whether to add the missing test, or leave it because the change didn't need one (a rename,
 > a tidy-up). A ✅ means a test would catch that fix breaking. It doesn't prove the code has no other bugs.
