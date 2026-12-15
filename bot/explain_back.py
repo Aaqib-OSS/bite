@@ -1,18 +1,22 @@
-"""How a newcomer reads it (was "Explain it back"): a stranger's first read of the pages a pull request changes, by the local model on CH's PC.
+"""How a newcomer reads it (was "Explain it back"): a newcomer's first read of the pages a pull request changes, by the local model on CH's PC.
 
 The ship gate (.github/workflows/ship-gate.yml in each repo) opens the repo's pages in a real browser and leaves
 their text on the repo's gate-shots branch (pr-N/text.json). This job keeps only the pages whose file the pull
 request really changed (the gate's .github/ship-gate.json says which file each page is), and reads each one the way
-a stranger would, with no idea what the pull request meant, paying most attention to the part the pull request added.
-Then, separately, it compares the stranger's read of those new parts with what the pull request says it wanted.
+a newcomer would, with no idea what the pull request meant, paying most attention to the part the pull request added.
+Then, separately, it compares the newcomer's read of those new parts with what the pull request says it wanted.
 A pull request that changes no page gets no section at all.
 
-The answer is short (CH 12-10: "so long lol"): one line on top, the detail folded in a <details>, at most three
-confusing points in the model's own words (a line copied off the page isn't an explanation, so it's dropped), and
-only jargon that really is on the page (a 20B model makes things up).
+The reader is a developer who uses an AI coding tool (CH 12-15, bite PR 512: it flagged Python, git and Terminal on
+a page for exactly those people, graded lines the pull request didn't touch, and only complained, so we fixed its
+first complaint and it complained about the fix). So: everyday developer words are never flagged, only the changed
+lines are judged (each point quotes words the pull request added), at most two points, most important first, and
+each one comes with a better sentence to paste in.
+The answer is short (CH 12-10: "so long lol"): one line on top, the detail folded in a <details>, each point in the
+model's own words (a line copied off the page isn't an explanation, so it's dropped).
 It speaks only when there's a real problem (CH 12-11, connabyss PR 110: it graded a one-word fix "isn't clear yet"
-and cut a sentence off with "...."): a page a stranger finds unclear AND a reason in plain words (a confusing point
-or a word that's really on the page), or a changed part that doesn't get the pull request's point across at all.
+and cut a sentence off with "...."): a page a newcomer finds unclear AND a point that holds up (it quotes the
+changed lines and offers a better sentence), or a changed part that doesn't get the pull request's point across.
 Small text fixes (under SMALL characters added to the pages) get nothing, and no sentence is ever cut short: a
 point too long to show whole is left out, never trimmed.
 Free: LM Studio only, no key. Off switch: a file named EXPLAIN_BACK_OFF next to this one, or jobs.explain_back false.
@@ -36,35 +40,40 @@ RAW = "https://raw.githubusercontent.com/{repo}/gate-shots/pr-{n}/text.json"
 GATE_CFG = "https://raw.githubusercontent.com/{repo}/{sha}/.github/ship-gate.json"
 PAGE_CHARS = 9000  # per page: well inside gpt-oss 20B's 16k context, with room to answer
 NEW_CHARS = 2500   # of that, the part the pull request added
-MAX_CONFUSING = 3  # in the whole section, not per page
-MAX_JARGON = 5
+MAX_POINTS = 2     # in the whole section, not per page: the two that matter most
 SMALL = 120        # characters the pull request added to its pages; less is a small fix, nothing to grade
 
+READER = ("a developer who uses an AI coding tool (Claude Code, Cursor, Copilot and the like). They know git, "
+          "Python, a terminal, pull requests, tests and API keys, but have never seen this project before")
 READ_SYSTEM = (
-    "You are a smart person who does not code, seeing this web page for the very first time. You only see its text "
-    "(and the descriptions of its pictures). You are also shown the part of the page that was just added or "
-    "rewritten. In one or two plain sentences, say what you think that new part tells you or asks you to do. List "
-    "words a normal person would not understand (jargon, insider names, unexplained numbers), quoted exactly as they "
-    "appear on the page, new part first. For anything that confused you, write one full sentence in your own words "
-    "saying what confused you and why; never just copy a line from the page. Only the three things that would "
-    "confuse a stranger most. Be honest: if it is unclear, say so."
+    f"You are {READER}. You are seeing this page for the first time: you only see its text (and the descriptions "
+    "of its pictures). You are shown the part that was just added or rewritten, then the whole page for context. "
+    "Judge ONLY the new part; the rest of the page is not part of this change. In one or two plain sentences, say "
+    "what the new part tells you or asks you to do. Then give at most two points where the new part would confuse "
+    "or mislead you, most important first. Never flag everyday developer words (git, Python, terminal, "
+    "PowerShell, pip, API key, pull request and the like); do flag this project's own insider names and anything "
+    "vague. Each point has: quote, a few words copied exactly from the new part; problem, one full sentence in "
+    "your own words on what is unclear and why; better, one whole rewritten sentence the author could paste in "
+    "instead, that fixes it and still says everything the original promised. You can't see code blocks, so never "
+    "say a command or snippet is missing. If the new part is clear to you, give no points."
 )
 READ_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["new_part", "jargon", "confusing", "clear"],
+    "required": ["new_part", "points", "clear"],
     "properties": {
         "new_part": {"type": "string"},
-        "jargon": {"type": "array", "items": {"type": "string"}},
-        "confusing": {"type": "array", "items": {"type": "string"}},
+        "points": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["quote", "problem", "better"],
+            "properties": {"quote": {"type": "string"}, "problem": {"type": "string"}, "better": {"type": "string"}}}},
         "clear": {"type": "boolean"},
     },
 }
 MATCH_SYSTEM = (
-    "An author changed some web pages. A stranger read only the parts that changed, without knowing what the author "
-    "meant. Compare the stranger's read of those changed parts with what the author says the change is for. Judge "
-    "only the changed parts: the rest of the page is not part of this change. Answer yes if the stranger got the "
-    "point, partly if they missed something important, no if they got it wrong. Name in one short sentence what a "
-    "stranger still won't get."
+    "An author changed some web pages. A developer new to the project read only the parts that changed, without knowing what the author "
+    "meant. Compare the reader's read of those changed parts with what the author says the change is for. Judge "
+    "only the changed parts: the rest of the page is not part of this change. Answer yes if the reader got the "
+    "point, partly if they missed something important, no if they got it wrong. Name in one short sentence what "
+    "the reader still won't get."
 )
 MATCH_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["match", "missing"],
@@ -131,30 +140,41 @@ def page_hay(text):
                     for v in text.values() if isinstance(v, dict)).lower()
 
 
-def real_words(words, text):
-    """Only the words that really are on the page: a model that invents jargon gets no say."""
-    hay = page_hay(text)
-    seen, out = set(), []
-    for w in words or []:
-        w = " ".join(str(w).split()).strip(" \"'`")
-        if 1 < len(w) <= 60 and w.lower() in hay and w.lower() not in seen:
-            seen.add(w.lower())
-            out.append(w)
-    return out[:MAX_JARGON]
+def flat(t):
+    return " ".join(str(t or "").split()).strip(" \"'`“”‘’")
 
 
-def explained(points, text):
-    """Confusing points the model put in its own words: a short scrap or a line copied off the page says nothing."""
+def sentence(t):
+    """A whole sentence to paste in: starts like one, ends like one, and no quote mark left open (12-15, a real run on
+    past-forever: 'write a checker program that validates a given answer"')."""
+    return bool(re.match(r"[A-Z0-9\"'`(\u201c]", t)) and t.endswith((".", "!", "?", ":", ")", "\u201d", '"')) \
+        and t.count('"') % 2 == 0 and t.count("\u201c") == t.count("\u201d")
+
+
+def points(raw, text, new):
+    """The model's points that hold up, at most MAX_POINTS. Each must quote words the pull request really added (the
+    whole page only when GitHub left the diff out), say the problem in its own words (a short scrap, a line copied
+    off the page or a sentence cut short says nothing), and offer a better sentence that isn't the old one again."""
     hay = " ".join(page_hay(text).split())
+    where = " ".join((new or hay).lower().split())
     out = []
-    for c in points or []:
-        c = " ".join(str(c).split()).strip(" \"'`")
-        bare = c.lower().rstrip(".…").strip()
-        if len(c.split()) < 6 or bare in hay or c.endswith(("...", "…")) \
-                or re.search(r"[a-z]+_[a-z]+_[a-z]+|'\s*:\s*\[", c):  # the model's own field names leaking out
+    for p in raw or []:
+        if not isinstance(p, dict):
             continue
-        out.append(c)
-    return out
+        quote, problem, better = flat(p.get("quote")), flat(p.get("problem")), flat(p.get("better"))
+        # a real phrase, word for word, from the changed lines: a lone "the" is in every diff and pins nothing down
+        if len(quote.split()) < 2 or len(re.sub(r"\W", "", quote)) < 8 or \
+                not re.search(r"(?<!\w)" + re.escape(quote.lower()) + r"(?!\w)", where):
+            continue  # not about this change (or made up): the rest of the page isn't this pull request's
+        if len(problem.split()) < 6 or problem.lower().rstrip(".").strip() in hay or problem.endswith(("...", "…")) \
+                or re.search(r"[a-z]+_[a-z]+_[a-z]+|'\s*:\s*\[", problem):  # the model's own field names leaking out
+            continue
+        same = {x.lower().rstrip(".!?").strip() for x in (quote, problem)}
+        if len(better.split()) < 4 or better.lower().rstrip(".!?").strip() in same or better.lower().rstrip(".") in hay \
+                or not sentence(better):
+            continue
+        out.append({"quote": quote, "problem": problem, "better": better})
+    return out[:MAX_POINTS]
 
 
 def whole(clean, text, limit):
@@ -170,7 +190,7 @@ def whole(clean, text, limit):
 
 def worth_saying(reads, match):
     """Only a real problem earns a comment: an unclear page with a plain reason, or a point that doesn't get across."""
-    return any(not r["clear"] and (r["confusing"] or r["jargon"]) for r in reads.values()) or \
+    return any(not r["clear"] and r["points"] for r in reads.values()) or \
         bool(match and match["match"] == "no")
 
 
@@ -187,25 +207,29 @@ def body(sha, reads, match, clean):
             missing = whole(clean, match["missing"], 200)
             head += ("; the changed part only partly gets" if match["match"] == "partly" else
                      "; the changed part doesn't get") + " across what this pull request is for." + \
-                (f" A stranger would miss: {missing.rstrip('.')}." if missing else "")
+                (f" A newcomer would miss: {missing.rstrip('.')}." if missing else "")
     else:
         head += "."
     lines = [MARK, f"**How a newcomer reads it** · `{sha[:7]}`: {head}", "",
              "<details><summary>What a newcomer got from the changed page"
              f"{'s' if len(names) > 1 else ''} (local AI on the maintainer's PC; it can be wrong)</summary>", ""]
-    left, words = MAX_CONFUSING, MAX_JARGON  # both limits are for the whole section, not per page
+    left = MAX_POINTS  # for the whole section, not per page
     for name, r in reads.items():
         lines.append(f"**{clean(name, 60)}**: {'clear' if r['clear'] else 'could trip up a newcomer'}")
         new = whole(clean, r["new_part"], 240)
-        if new:
+        if new and not re.search(r"\b(clear|points|new_part)\b\s*(is|=|:)\s*(true|false|\[)", new, re.I):
+            # (12-15: a real run answered "clear is true": the instructions leaking out, not a read)
             lines.append(f"- The new part, as a newcomer reads it: {new}")
-        if r["jargon"][:words]:
-            lines.append("- Words that would lose a normal person: "
-                         + ", ".join(f"`{clean(w, 40)}`" for w in r["jargon"][:words]))
-        words -= min(words, len(r["jargon"]))
-        shown = [w for w in (whole(clean, c, 200) for c in r["confusing"]) if w][:left]
-        lines += [f"- Confusing: {c}" for c in shown]
-        left -= len(shown)
+        for p in r["points"]:
+            if not left:
+                break
+            problem, better = whole(clean, p["problem"], 200), whole(clean, p["better"], 240)
+            if not problem or not better:
+                continue  # too long to show whole: left out, never cut
+            quote = clean(p["quote"], 1000)
+            said = f"\u201c{quote}\u201d: " if len(quote) <= 100 else ""
+            lines += [f"- {said}{problem}", f"  - Try: {better}"]
+            left -= 1
         lines.append("")
     lines.append("</details>")
     return "\n".join(lines)
@@ -222,12 +246,12 @@ def explain(brain, text, title, intro, changed=None):
         a = brain.local(READ_SYSTEM, page_prompt(name, t, (changed or {}).get(name, "")), READ_SCHEMA)
         if not a or not str(a.get("new_part", "")).strip():
             continue
-        reads[name] = {"new_part": a["new_part"], "jargon": real_words(a.get("jargon"), t),
-                       "confusing": explained(a.get("confusing"), t), "clear": bool(a.get("clear"))}
+        reads[name] = {"new_part": a["new_part"], "points": points(a.get("points"), t, (changed or {}).get(name, "")),
+                       "clear": bool(a.get("clear"))}
     match = None
     if reads:
         summary = "\n".join(f"{n}: the new part {r['new_part']}" for n, r in reads.items())
-        a = brain.local(MATCH_SYSTEM, f"The author says:\n{title}\n{intro[:1500]}\n\nThe stranger read:\n{summary}",
+        a = brain.local(MATCH_SYSTEM, f"The author says:\n{title}\n{intro[:1500]}\n\nThe reader read:\n{summary}",
                         MATCH_SCHEMA)
         if a and a.get("match") in ("yes", "partly", "no"):
             match = a

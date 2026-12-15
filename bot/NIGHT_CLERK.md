@@ -218,20 +218,23 @@ GitHub's timer did start counts, so nothing runs twice.
 
 The ship gate (`.github/workflows/ship-gate.yml` in each repo) screenshots the repo's pages and leaves their text
 on that repo's `gate-shots` branch. This job keeps only the pages whose file the pull request really changed (the
-gate's `.github/ship-gate.json` says which file each page is) and has the local model read each like a stranger who
-doesn't code, paying most attention to the part the pull request added. Then, separately, it compares the stranger's
-read of those new parts (not the whole page) with what the pull request says it's for. The answer goes in Night
+gate's `.github/ship-gate.json` says which file each page is) and has the local model read the part the pull request
+added the way a developer who uses an AI coding tool would, on their first visit to the project. Then, separately, it
+compares that read of the new parts (not the whole page) with what the pull request says it's for. The answer goes in Night
 Clerk's one comment as a "How a newcomer reads it" section, refreshed on each new commit: one line on top, the detail
 folded in a `<details>`.
 
 - It speaks only about a real problem (12-11, after it graded a one-word fix "isn't clear yet" on connabyss PR 110):
-  a page that could trip up a newcomer AND a plain reason (a confusing point or a jargon word really on the page), or
-  a changed part that misses the pull request's point. A page that reads fine gets nothing, and an old read comes off.
+  a page that could trip up a newcomer AND a point that holds up, or a changed part that misses the pull request's
+  point. A page that reads fine gets nothing, and an old read comes off.
 - A pull request that changes no page (code only, or an image), or adds under 120 characters to its pages, gets no
   section.
 - No sentence is ever cut short: a point too long to show whole is left out.
-- At most three confusing points in the whole section, each in the model's own words: a line copied off the page,
-  or a scrap under six words, is dropped. At most five jargon words, and only words really on the page.
+- At most two points in the whole section, most important first (12-15, after bite PR 512: it flagged Python, git
+  and Terminal for developers, judged lines the pull request didn't touch, and only complained). Each point quotes
+  words the pull request really added, says the problem in the model's own words (a line copied off the page, or a
+  scrap under six words, is dropped), and gives a better sentence to paste in. Everyday developer words are never
+  flagged.
 - Repos: `explain_back_repos` in night_clerk.json. A repo there that isn't in `repos` gets only this job. The app
   must be installed on it (Pull requests: write).
 - Only same-repo branches: the gate publishes text only for those.
