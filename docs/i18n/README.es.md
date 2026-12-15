@@ -2,7 +2,7 @@
 
 [English](../../README.md) · [Tiếng Việt](README.vi.md) · **Español** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · [Bahasa Indonesia](README.id.md) · [한국어](README.ko.md)
 
-<!-- en-readme: f7e3fa99c4ed502da776f4a4f6f56d0c6d81e25e -->
+<!-- en-readme: 48532aaf35a5907437f4a777f837f4f38b4df779 -->
 
 > Esta es una traducción completa hecha con ayuda de IA y revisada traduciéndola de vuelta al inglés. Si algo no suena bien, abre un issue o un pull request. El README en inglés es el original.
 
@@ -99,7 +99,9 @@ Bite te dice qué arreglo es, para que puedas decirle a tu IA: "agrega un test q
 > **Tú decides esto:** si agregar el test que falta, o dejarlo así porque el cambio no lo necesitaba (un cambio de nombre,
 > una limpieza). Un ✅ significa que un test detectaría que ese arreglo se rompe. No prueba que el código no tenga otros bugs.
 
-Funciona con pytest, npm test, deno test, cargo test, go test, dotnet test, Maven y Gradle (Java y Kotlin).
+Funciona con: Python (pytest, o el unittest integrado: Bite lo detecta y lo ejecuta por ti, sin configuración),
+JavaScript y TypeScript (npm test, Deno), Rust (cargo test), Go (go test), .NET (dotnet test), Java y Kotlin
+(Maven, Gradle).
 Lista completa: [SUPPORTS.md](https://github.com/connabyss/bite/blob/main/SUPPORTS.md).
 En qué se diferencia Bite de la cobertura y del mutation testing: [Bite, mutmut and coverage](https://github.com/connabyss/bite/blob/main/docs/comparison.md).
 
@@ -141,6 +143,7 @@ que quede fuera de su alcance: [tests/test_no_peeking.py](https://github.com/con
 | Escribir el test que falta (con tu propia clave) | `bite --write-tests` | [Escribir tests](https://github.com/connabyss/bite/blob/main/docs/pull-requests.md#have-bite-write-the-missing-test-opt-in-your-own-key) |
 | Puntuación, insignia, JSON para scripts | `bite --json` | [Puntuación y resultados](https://github.com/connabyss/bite/blob/main/docs/score-and-results.md) |
 | Acelerar una revisión lenta | `bite --free --jobs 4` (no con pytest `-n auto`: es más lento) | [Cuando una revisión es lenta](https://github.com/connabyss/bite/blob/main/docs/install.md#when-a-check-is-slow) |
+| Ejecutar Bite antes de cada commit | Agrega el hook pre-commit `bite-live` | [Configuración de pre-commit](https://github.com/connabyss/bite/blob/main/docs/pre-commit.md) |
 
 **La revisión de pull requests.** Agrega esto como `.github/workflows/bite.yml`. Ejecuta la revisión gratis en los commits de cada pull
 request y falla cuando un cambio se puede quitar y tus tests siguen pasando. Sin clave, sin costo.
@@ -244,7 +247,7 @@ volver a ejecutar la revisión de otra persona, mira [CASES.md](https://github.c
 
 ## Hecho por estas personas
 
-Gracias a todas las personas que han ayudado a hacer Bite. ¿Quieres estar aquí? Elige un
+Gracias a todas las personas que han ayudado a hacer Bite. Debajo de cada nombre: 💻 escribió código, 📖 escribió documentación, 🚇 trabajó en el CI de Bite. ¿Quieres estar aquí? Elige un
 [good first issue](https://github.com/connabyss/bite/labels/good%20first%20issue).
 
 <table>
@@ -287,6 +290,9 @@ Patrocinadores mensuales: ninguno todavía. Sé el primero.
 
 ---
 
-También mío: [Cold Case Unit](https://connabyss.github.io/cold-case/), que abre un caso de asesinato en cada proyecto de GitHub que su dueño abandonó.
+También mío:
+
+- [Past Forever](https://github.com/connabyss/past-forever), un lenguaje para bucles que nunca terminan: te dice dónde terminan sus últimos dígitos y demuestra cada respuesta que imprime.
+- [Trawl](https://github.com/connabyss/trawl), un pequeño lenguaje para buscar patrones en números enteros. Funciona en tu navegador o compilado a código máquina rápido.
 
 Licencia MIT.
