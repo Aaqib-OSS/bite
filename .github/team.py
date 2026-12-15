@@ -42,6 +42,9 @@ EXPLAINED = re.compile(r"\(| is (a|an|the|our|where|when)\b| means\b| — ")
 CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 HIDDEN = re.compile(r"<!--.*?-->", re.S)
 URL = re.compile(r"https?://\S+|\]\([^)]*\)")
+# a bare file path ("siege/check.py") names a file, like code does: PF 243 got flagged for one on 12-15
+# Only a real path counts: folders, then a file with an extension ("siege/checker" is still prose).
+PATH = re.compile(r"(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/)+[\w-]+\.[A-Za-z0-9]+\b")
 TAGS = re.compile(r"</?(details|summary|sub|sup|br|p|b|i|em|strong|code|a)\b[^>]*>", re.I)
 # a field the robot forgot to fill: "by ." / "in , and" / "None" / "null" / "{}" where words should be
 EMPTY_FIELD = re.compile(r"(\b(?:[Bb]y|[Ff]or|[Ii]n|[Oo]n|[Ff]rom|[Tt]o|[Ww]hich|[Nn]amed|[Cc]alled)\s+[.,;:)](?=\s|$))|"
@@ -56,6 +59,7 @@ def prose(body):
     text = HIDDEN.sub(" ", body or "")
     text = CODE.sub(" CODE ", text)  # a word stands in, so taking code out never leaves a hole in the sentence
     text = URL.sub(" LINK ", text)
+    text = PATH.sub(" CODE ", text)
     text = TAGS.sub(" ", text)
     return text
 

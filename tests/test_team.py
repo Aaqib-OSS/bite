@@ -53,6 +53,11 @@ def test_in_house_words_need_a_few_words_of_context():
     assert team.jargon("Try the Siege (a game where you try to break Past Forever).") == []
     # words inside code or a link are names, not prose
     assert team.jargon("Run `night shift` or see https://x.y/siege") == []
+    # so is a bare file path (12-15, a Siege reply named siege/check.py), but the word on its own still counts
+    assert team.jargon("The engine is forever.js; the second checker is siege/check.py, plain Python.") == []
+    assert team.jargon("The second checker is in the siege folder.") == ["siege"]
+    assert team.jargon("The siege/checker is broken.") == ["siege"]  # no file extension: still prose
+    assert team.jargon("Run /siege/check.py or ~/siege/check.py.") == []
 
 
 def test_people_and_other_robots_are_not_checked():
