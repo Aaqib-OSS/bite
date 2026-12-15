@@ -7,8 +7,9 @@ license: MIT
 # Verify a fix with Bite
 
 A green test run doesn't prove a fix. If the tests also pass with your change taken out, nothing guards it, and
-the bug can come back without anyone noticing. Bite checks exactly that, for free, in a copy of the project. It
-never touches the user's files.
+the bug can come back without anyone noticing. Bite checks exactly that, for free, in a copy of the project, so the
+user's code is never changed. Bite does keep its own files: settings and state in `.git/bite/`, and
+reports in `bite_proof/` when you run `bite` itself.
 
 ## When to use
 

@@ -30,7 +30,7 @@ TOOL = {
     "description": (
         "Call this after you change code to fix a bug, before you tell the user it's fixed. Bite takes your "
         "change back out of a copy of the project and runs the project's tests: once with the change in, once "
-        "without. Free, needs no key, never touches the user's files. Takes about twice as long as the tests do. "
+        "without. Free, needs no key, never changes the user's code (it keeps its own settings in .git/bite/). Takes about twice as long as the tests do. "
         "When a test notices, Bite then makes up to 8 small breaks in just the lines you changed (2 minutes at "
         "most) and runs the tests on each: if some get past the tests, add or tighten a test until each break "
         "makes it fail. The answer is one of: a test noticed (done); no test noticed (add a test that fails "
@@ -68,7 +68,7 @@ ASK = {
         "check_fix instead for a change you just made. Bite finds up to 3 matching commits by their messages, "
         "the names they changed and the time named (today, yesterday, last week, the last 10 days...), takes each "
         "change back out of a copy and runs the tests twice (with and without it), so it takes up to six test "
-        "runs. Free, needs no key, never touches the user's files. The answer opens in a few words (Yes, No or "
+        "runs. Free, needs no key, never changes the user's code (it keeps its own settings in .git/bite/). The answer opens in a few words (Yes, No or "
         "Partly), then a short block per commit, with its id. If nothing matches, it says so: ask again with "
         "words from the commit message or a function or file name it changed. If Bite couldn't check, that "
         "isn't a pass: tell the user."),

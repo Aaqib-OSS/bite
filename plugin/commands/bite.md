@@ -3,7 +3,8 @@ description: Check the changes since the last commit with Bite (take them out, r
 ---
 
 Run `bite live` in the project's folder with the Bash tool. It takes the changes since the last commit back out of
-a copy of the project and runs the tests, so the user's files are never touched.
+a copy of the project and runs the tests, so the user's code is never changed. Bite keeps its own
+settings and state in `.git/bite/`.
 
 Tell the user the result in one or two plain sentences. If it says no test noticed the change, that the new
 tests don't notice it, or that small breaks in the changed lines got past the tests (it names them by
