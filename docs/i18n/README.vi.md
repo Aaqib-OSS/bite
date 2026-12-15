@@ -162,7 +162,7 @@ jobs:
       # install what your tests need here, e.g. for Python:
       - uses: actions/setup-python@v7
       - run: python -m pip install pytest -r requirements.txt
-      - uses: connabyss/bite@v1.0.13
+      - uses: connabyss/bite@v1.0.14
 ```
 
 **Bước trả phí (tùy chọn).** Với API key Anthropic của riêng bạn, Bite viết một test nhỏ cho đúng lời khẳng định

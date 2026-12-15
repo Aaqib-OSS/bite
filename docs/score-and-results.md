@@ -47,7 +47,7 @@ jobs:
         with:
           fetch-depth: 0
       # install what your tests need here, as in the pull request check
-      - uses: connabyss/bite@v1.0.13
+      - uses: connabyss/bite@v1.0.14
         with:
           badge-branch: bite-badge
           max-commits: 10

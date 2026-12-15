@@ -162,7 +162,7 @@ jobs:
       # install what your tests need here, e.g. for Python:
       - uses: actions/setup-python@v7
       - run: python -m pip install pytest -r requirements.txt
-      - uses: connabyss/bite@v1.0.13
+      - uses: connabyss/bite@v1.0.14
 ```
 
 **유료 단계 (선택).** 내 Anthropic API 키가 있으면, Bite는 커밋이 주장한 내용 그대로를 확인하는 작은 테스트를 하나 써서

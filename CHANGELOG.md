@@ -3,6 +3,38 @@
 What changed in each Bite release, newest first. Numbers link to the pull request on
 github.com/connabyss/bite. Install or update: `pipx install --force bite-check --pip-args="--no-cache-dir"`.
 
+## 1.0.14 (2026-12-14)
+
+Bite's end-of-turn check now works in OpenAI Codex CLI, OpenCode and Pi, not just Claude Code, and twelve edge bugs
+are fixed. Thanks to [@Aaqibhafeezkhan](https://github.com/Aaqibhafeezkhan) (#430, #414),
+[@dongheun89](https://github.com/dongheun89) (#371, #383), [@mohamednabel91](https://github.com/mohamednabel91)
+(nine robot pull requests, from #413 to #498), [@flaviomartil](https://github.com/flaviomartil) (#416) and
+[@chenxiaokeng666-prog](https://github.com/chenxiaokeng666-prog) (#382) for their pull requests.
+
+- Codex CLI, OpenCode and Pi: `bite live --setup codex` (or `opencode`, `pi`, add `--project` for just this repo)
+  adds the same check Claude Code gets. When no test notices the AI's change, it's sent back once to add one, then
+  you get a warning. Tested in Codex CLI 0.177.4, OpenCode 2.5.1 and 1.19.6, and Pi 1.10.0 (docs/live.md) (#501).
+- A pre-commit hook: add `bite-live` from this repo to `.pre-commit-config.yaml` and `bite live` runs before every
+  commit (#430, #438). When Bite couldn't check (no test command, tests already failing, no pytest), `bite live`
+  now exits 3, so a hook stops instead of showing "Passed" (#454).
+- Plain `unittest` projects with no pytest installed are run with `python -m unittest` instead of stopping at
+  "pytest isn't installed", and a run where no test ran never counts as a pass (#436, #443).
+- Twelve edge bugs our own reviewer proved with failing tests are fixed. In Bite itself: a revert naming its
+  commit in uppercase now pairs with it, a short hash two commits share pairs with neither, and the unittest guess
+  no longer misses `import unittest, pytest`, deep `*_test.py` files or a class merely named like `TestCase` (#490).
+- A pull request that holds a commit and its own revert is no longer flagged for the revert, file names with
+  spaces or pattern characters are compared as they are (#371, #373), and a piece a later commit already took
+  back out isn't named as unnoticed (#476).
+- On Windows in a venv, the pytest check asks the Python your tests use, not the base install (#447).
+- A fresh clone whose tests can't find their own package (`No package metadata was found`) gets "install the
+  project first" (`pip install -e .`) instead of "fix the tests first" (#485).
+- The paid step's worker can't read the project's real git history from its copy, even when `GIT_DIR` is set or
+  the copy sits inside the project (#394).
+- Deeply nested Python is read as unparseable instead of crashing Bite (#383), and a perfect score's share card
+  gets a BITE-PROOF stamp (#414).
+- Agent plugin directories: `plugin.json`, `mcp.json` and `.mcp.json` at the repo root, and four new PyPI
+  keywords (#474). README translations are complete in seven languages, Indonesian included (#416, #421).
+
 ## 1.0.13 (2026-12-08)
 
 Bite now makes small breaks in the lines you just changed and tells you which ones your tests miss. Thanks to

@@ -115,7 +115,7 @@ jobs:
       # install what your tests need here, e.g. for Python:
       - uses: actions/setup-python@v7
       - run: python -m pip install pytest -r requirements.txt
-      - uses: connabyss/bite@v1.0.13
+      - uses: connabyss/bite@v1.0.14
 ```
 
 **The paid step (optional).** Dengan kunci API Anthropian Anda sendiri, Bite menulis satu uji kecil dari klaim commit dan menjalankannya; `--budget` menentukan seberapa banyak yang dibelanjakan ($1 per default). Ia berjalan di Agent SDK Anthropic, jadi ia butuh kunci API dan tidak pernah menggunakan login Claude atau rencana (Aturan Agent SDK Anthropic: https://code.claude.com/docs/en/agent-sdk/overview). Setup: [bantuan instalan](https://github.com/connabyss/bite/blob/main/docs/install.md).

@@ -162,7 +162,7 @@ jobs:
       # install what your tests need here, e.g. for Python:
       - uses: actions/setup-python@v7
       - run: python -m pip install pytest -r requirements.txt
-      - uses: connabyss/bite@v1.0.13
+      - uses: connabyss/bite@v1.0.14
 ```
 
 **El paso de pago (opcional).** Con tu propia clave de API de Anthropic, Bite escribe un test pequeño de la afirmación exacta
