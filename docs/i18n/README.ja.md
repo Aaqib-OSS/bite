@@ -2,7 +2,7 @@
 
 [English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · **日本語** · [Português (Brasil)](README.pt-BR.md) · [Bahasa Indonesia](README.id.md) · [한국어](README.ko.md)
 
-<!-- en-readme: f7e3fa99c4ed502da776f4a4f6f56d0c6d81e25e -->
+<!-- en-readme: 48532aaf35a5907437f4a777f837f4f38b4df779 -->
 
 > これは AI の助けを借りて作った全文翻訳で、英語に訳し戻して内容を確かめています。おかしなところがあれば、issue か pull request で教えてください。原文は英語の README です。
 
@@ -99,7 +99,7 @@ Bite はその修正を名指しするので、あなたは AI にこう頼め�
 > **あなたが決めること：** 足りないテストを追加するか、その変更にはテストが要らなかった（名前の変更、
 > 整理など）としてそのままにするか。✅ は、その修正が壊れたらテストが気づくという意味です。コードにほかのバグがないことの証明ではありません。
 
-pytest、npm test、deno test、cargo test、go test、dotnet test、Maven、Gradle（Java と Kotlin）に対応しています。
+対応：Python（pytest、または組み込みの unittest：Bite が自動で見つけて実行するので設定不要）、JavaScript と TypeScript（npm test、Deno）、Rust（cargo test）、Go（go test）、.NET（dotnet test）、Java と Kotlin（Maven、Gradle）。
 全一覧：[SUPPORTS.md](https://github.com/connabyss/bite/blob/main/SUPPORTS.md)。
 Bite とカバレッジやミューテーションテストの違い：[Bite, mutmut and coverage](https://github.com/connabyss/bite/blob/main/docs/comparison.md)。
 
@@ -141,6 +141,7 @@ git 履歴がまったくなく、その git からあなたの git には届き
 | 足りないテストを書く（自分のキーで） | `bite --write-tests` | [テストを書く](https://github.com/connabyss/bite/blob/main/docs/pull-requests.md#have-bite-write-the-missing-test-opt-in-your-own-key) |
 | スコア、バッジ、スクリプト用の JSON | `bite --json` | [スコアと結果](https://github.com/connabyss/bite/blob/main/docs/score-and-results.md) |
 | 遅いチェックを速くする | `bite --free --jobs 4`（pytest の `-n auto` とは併用しない：かえって遅くなります） | [チェックが遅いとき](https://github.com/connabyss/bite/blob/main/docs/install.md#when-a-check-is-slow) |
+| 各コミットの前に Bite を実行する | `bite-live` の pre-commit フックを追加 | [Pre-commit 設定](https://github.com/connabyss/bite/blob/main/docs/pre-commit.md) |
 
 **pull request のチェック。** これを `.github/workflows/bite.yml` として追加してください。各 pull request のコミットに
 無料チェックを実行し、変更を取り外してもテストが通ってしまうときに失敗にします。キー不要、費用もかかりません。
@@ -244,7 +245,7 @@ Bite は [awesome-python-testing](https://github.com/cleder/awesome-python-testi
 
 ## 作ってくれた人たち
 
-Bite づくりを手伝ってくれたみなさん、ありがとうございます。ここに載りたい人は、
+Bite づくりを手伝ってくれたみなさん、ありがとうございます。名前の下の絵文字：💻 コードを書いた、📖 ドキュメントを書いた、🚇 Bite 自身の CI に取り組んだ。ここに載りたい人は、
 [good first issue](https://github.com/connabyss/bite/labels/good%20first%20issue) を一つ選んでください。
 
 <table>
@@ -287,6 +288,9 @@ Bite は無料で、これからも無料です。偽りの「直しました」
 
 ---
 
-私のほかの作品：[Cold Case Unit](https://connabyss.github.io/cold-case/)。持ち主が手放した GitHub プロジェクトごとに、殺人事件の捜査を開きます。
+私のほかの作品：
+
+- [Past Forever](https://github.com/connabyss/past-forever) — 終わらないループのための言語：最後の桁がどこに行き着くかを教え、出力する答えを一つずつ証明します。
+- [Trawl](https://github.com/connabyss/trawl) — 整数の中からパターンを探し出すための小さな言語。ブラウザ上でも、高速な機械語にコンパイルしても動きます。
 
 MIT ライセンス。
