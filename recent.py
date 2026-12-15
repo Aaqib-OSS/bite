@@ -3570,6 +3570,25 @@ NO_TEST_COMMAND = (
     "    test_command = python -m pytest"
 )
 
+def _write_guard_tests(root, flagged, argv, cfg):
+    opt = lambda k, d: type(d)(argv[argv.index(k) + 1]) if k in argv else d  # noqa: E731
+    budget, n = opt("--budget", 1.0), opt("--suspects", 3)
+    todo = flagged[:n]
+    print(f"\nFound {len(flagged)} change{'s' if len(flagged) != 1 else ''} no test noticed. Asking Claude to write the "
+          f"missing test for {'it' if len(todo) == 1 else f'{len(todo)} of them'} (a few minutes each, ${budget:.2f} cap "
+          "for the whole run):", flush=True)
+    for i, c in enumerate(todo, 1):
+        left = budget - SPENT[0]
+        if left < 0.15:
+            print(f"  Budget used up (${SPENT[0]:.2f} of ${budget:.2f}): the rest get no test this run.", flush=True)
+            break
+        print(f"  {i} of {len(todo)}: {c['sha'][:8]} \"{short(c['subject'])}\"", flush=True)
+        with heartbeat():
+            c["guard"] = try_guard(root, c, cfg, min(left - 0.05, budget / n + 0.10))
+        g = c["guard"]
+        print(f"    ✅ Test written ({g.get('test_file', '')}): passes with the change, fails without it."
+              if g["status"] == "WRITTEN" else f"    ✗ No test kept: {g['status']}.", flush=True)
+    print(f"  Spent ${SPENT[0]:.2f}.", flush=True)
 
 def main(argv=None):
     if argv is None:  # run from the command line (a test calling main() keeps its own PATH)
@@ -3981,23 +4000,7 @@ def main(argv=None):
         print(f"All {len(tried)} claims tested held up: " + "; ".join(f"{r['sha'][:8]} {r['status']}" for r in tried))
     flagged = [c for c in cs if c.get("undo") == "TEST GUARDS NOTHING" or c.get("undo", "").startswith("unguarded")]
     if write_tests and flagged:
-        budget, n = opt("--budget", 1.0), opt("--suspects", 3)
-        todo = flagged[:n]
-        print(f"\nFound {len(flagged)} change{'s' if len(flagged) != 1 else ''} no test noticed. Asking Claude to write the "
-              f"missing test for {'it' if len(todo) == 1 else f'{len(todo)} of them'} (a few minutes each, ${budget:.2f} cap "
-              "for the whole run):", flush=True)
-        for i, c in enumerate(todo, 1):
-            left = budget - SPENT[0]
-            if left < 0.15:
-                print(f"  Budget used up (${SPENT[0]:.2f} of ${budget:.2f}): the rest get no test this run.", flush=True)
-                break
-            print(f"  {i} of {len(todo)}: {c['sha'][:8]} \"{short(c['subject'])}\"", flush=True)
-            with heartbeat():
-                c["guard"] = try_guard(root, c, cfg, min(left - 0.05, budget / n + 0.10))
-            g = c["guard"]
-            print(f"    ✅ Test written ({g.get('test_file', '')}): passes with the change, fails without it."
-                  if g["status"] == "WRITTEN" else f"    ✗ No test kept: {g['status']}.", flush=True)
-        print(f"  Spent ${SPENT[0]:.2f}.", flush=True)
+        _write_guard_tests(root, flagged, argv, cfg)
     back = [c for c in cs if c.get("undo") == "undone since"]
     for c in back + flagged:
         print(f"{say(c)[1]}: {c['sha'][:8]} \"{short(c['subject'])}\": {flat(say(c)[2])[2:].strip()}")
