@@ -1,6 +1,6 @@
 # Bite (Bahasa Indonesia)
 
-[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · **Bahasa Indonesia** · [한국어](README.ko.md)
+[English](../../README.md) · [Tiếng Việt](README.vi.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · **Bahasa Indonesia** · [한국어](README.ko.md) · [Français](README.fr.md)
 
 > Ini adalah terjemahan README yang pendek. Jika sesuatu terdengar salah, buka issue atau pull request. Versi Inggris adalah lengkap dan terbaru.
 
