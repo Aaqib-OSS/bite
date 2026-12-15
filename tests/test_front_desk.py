@@ -327,6 +327,16 @@ def test_a_robot_issue_already_closed_never_rings_even_when_search_still_says_op
     assert issue["html_url"] in Fake(None).waiting(NOW, {})[0]
     # and a Siege attack is a game, like Fresh Catch and Deathwatch
     assert not fd.robot_opened(dict(issue, labels=[{"name": "siege"}]), NOW)
+    # This Repo Dies' puzzles wait for strangers on purpose, and every robot issue in that game repo is the game's
+    for label in ("puzzle", "new-puzzle"):
+        assert not fd.robot_opened(dict(issue, labels=[{"name": label}]), NOW)
+    game_repo = dict(issue, labels=[], repository_url="https://api.github.com/repos/connabyss/this-repo-dies")
+    assert not fd.robot_opened(game_repo, NOW) and fd.robot_opened(dict(issue, labels=[]), NOW)
+    # only CH's own game repo: a look-alike name under another owner is not quieted
+    look_alike = dict(game_repo, repository_url="https://api.github.com/repos/someone-else/this-repo-dies")
+    assert fd.robot_opened(look_alike, NOW)
+    assert not fd.quiet_label({"labels": [], "repository_url": "https://api.github.com/repos/someone-else/this-repo-dies"})
+    assert fd.quiet_label({"labels": [], "repository_url": "https://api.github.com/repos/Connabyss/This-Repo-Dies"})
 
 
 def test_a_new_board_is_opened_even_when_github_answers_without_a_link():

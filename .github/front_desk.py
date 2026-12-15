@@ -156,11 +156,17 @@ QUIET_TITLES = {"Night shift report (kit trial)"}
 # "nobody has picked it up" 4 minutes after it opened)
 # 12-14: This Repo Dies keeps its opt-in Deathwatch issue open on purpose; nobody is waiting on it
 # 12-14: a Siege attack issue is answered and closed by the Siege judge within a minute
-QUIET_LABELS = {"fresh-catch", "deathwatch", "siege"}
+# 12-14: This Repo Dies' puzzles and its "new puzzle" sign-up wait for strangers on purpose
+QUIET_LABELS = {"fresh-catch", "deathwatch", "siege", "puzzle", "new-puzzle"}
+# repos that are games end to end: every robot issue there is part of the game, whatever its label (12-14: three
+# false rings in a day from This Repo Dies, one new label at a time)
+QUIET_REPOS = {f"{OWNER}/this-repo-dies"}
 
 
 def quiet_label(item):
-    return any((lab.get("name") if isinstance(lab, dict) else lab) in QUIET_LABELS for lab in item.get("labels") or [])
+    repo = (item.get("repository_url") or "").rstrip("/").split("/repos/", 1)[-1].lower()
+    return repo in QUIET_REPOS or any((lab.get("name") if isinstance(lab, dict) else lab) in QUIET_LABELS
+                                      for lab in item.get("labels") or [])
 
 
 def robot_opened(item, now):
