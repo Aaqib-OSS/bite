@@ -11,7 +11,8 @@ Questions, ideas, or not sure where to start? Ask in [Discussions](https://githu
 Never opened a pull request before? This is the whole trip, start to finish.
 
 1. **Pick an issue.** Open the [good first issues](https://github.com/connabyss/bite/labels/good%20first%20issue)
-   and choose one nobody has claimed. Comment "I'll take this" so nobody else starts it. We'll assign it to you.
+   and choose one with no assignee (an assignee means it's taken; comments alone don't). Comment "I'll take
+   this" so nobody else starts it. We'll assign it to you.
 2. **Fork and clone.** Press **Fork** on GitHub, then:
    ```
    git clone https://github.com/YOUR-NAME/bite && cd bite

@@ -140,7 +140,8 @@ without your change, then call it again. "Couldn't check" is not a pass: say so.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It applies to you too. These are the extra notes for a coding agent.
 
-- Want an issue? Comment on it first to say you're taking it, so two people don't do the same work. If someone
+- Want an issue? Comment on it first to say you're taking it, so two people don't do the same work. An issue
+  with an assignee is taken; one with no assignee is free, even if it has comments. If someone
   already did and hasn't pushed anything in a week, ask on the issue before you start.
 - Set up with `pip install -e .[test]`. Run `python -m pytest -n auto` after every change. No key and no network
   are needed, and every test must pass before and after your change. That is the same suite CI runs (it splits it
