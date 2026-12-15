@@ -461,8 +461,11 @@ def test_the_release_notes_really_thank_people_by_name():
     drafter = (FLOW_DIR / "release-drafter.yml").read_text(encoding="utf-8")
     assert "$CONTRIBUTORS" in drafter.split("template: |", 1)[1]
     excluded = drafter.split("exclude-contributors:", 1)[1].split("\n\n", 1)[0].split(":", 1)[0]
-    assert all(x.strip("- ").lower() in ("connabyss", "claude", "claude[bot]") or "bot" in x or x.strip("- ") in ("dependabot", "github-actions", "bite-check", "web-flow")
-               for x in excluded.split("\n") if x.strip().startswith("-"))
+    names = [x.strip("- ").strip() for x in excluded.split("\n") if x.strip().startswith("-")]
+    # a plain name counts as a bot only when its [bot] account is listed too (2026-12-15: v1.0.14 thanked
+    # connabyss-bots[bot], so every bot is now listed in both spellings)
+    assert all(n.lower() in ("connabyss", "claude", "web-flow") or n.endswith("[bot]") or f"{n}[bot]" in names
+               for n in names)
 
 
 @ONE_CHECK

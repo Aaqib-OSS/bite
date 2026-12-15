@@ -98,3 +98,20 @@ def test_the_draft_between_releases_is_not_named_after_the_release_already_out()
     assert "format('v{0}', steps.v.outputs.version)" in name  # a new release is still named v<version>
     assert "steps.new.outputs.release == 'true'" in name
     assert "Next release (after v{0})" in name  # the draft in between says what it is
+
+
+def test_no_bot_is_thanked_in_the_release_notes():
+    # v1.0.14 (2026-12-15) thanked @connabyss-bots[bot]: its robot pull requests counted as a contributor's.
+    # Every bot account our own code names must be left out of the "Thank you" line, in both spellings.
+    import re
+    cfg = (KIT / ".github" / "release-drafter.yml").read_text(encoding="utf-8")
+    block = cfg.split("exclude-contributors:", 1)[1].split("\n\n", 1)[0]
+    excluded = {line.strip()[2:].strip() for line in block.splitlines() if line.strip().startswith("- ")}
+    named = set()
+    for folder in (KIT / ".github", KIT / "bot"):
+        for f in folder.rglob("*"):
+            if f.suffix in {".py", ".yml", ".yaml", ".json"} and f.is_file():
+                named |= set(re.findall(r"\b([a-z0-9][a-z0-9-]+)\[bot\]", f.read_text(encoding="utf-8")))
+    assert {"connabyss-bots", "night-clerk-bite", "github-actions", "dependabot"} <= named
+    missing = sorted(n for n in named if n not in excluded or f"{n}[bot]" not in excluded)
+    assert not missing, f"bots that would be thanked in the release notes: {missing}"

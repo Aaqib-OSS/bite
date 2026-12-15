@@ -16,7 +16,9 @@ categories:
     labels: [documentation]
   - title: Updates to the tools Bite's own repo uses
     labels: [dependencies, github_actions]
-# The "Thank you" line names everyone else who helped: the owner and the bots are left out.
+# The "Thank you" line names everyone else who helped: the owner and the bots are left out. Every bot our robots
+# name in .github/ or bot/ must be listed here, plain and with [bot] (tests/test_release_flow.py checks; v1.0.14
+# thanked connabyss-bots[bot]).
 exclude-contributors:
   - connabyss
   - Claude
@@ -28,6 +30,16 @@ exclude-contributors:
   - github-actions[bot]
   - bite-check
   - bite-check[bot]
+  - connabyss-bots
+  - connabyss-bots[bot]
+  - night-clerk-bite
+  - night-clerk-bite[bot]
+  - coderabbitai
+  - coderabbitai[bot]
+  - codecov
+  - codecov[bot]
+  - copilot-pull-request-reviewer
+  - copilot-pull-request-reviewer[bot]
   - web-flow
 no-contributors-template: "Nobody new this time: just the Bite team."
 template: |
