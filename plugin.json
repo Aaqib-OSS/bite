@@ -17,5 +17,18 @@
     "coding-agents",
     "mcp",
     "pytest"
-  ]
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Bite",
+        "shortDescription": "Checks whether your coding AI's \"fixed\" is actually true.",
+        "longDescription": "Checks whether a coding AI's \"fixed\" is actually true: takes the change back out of a copy of your project and reruns your tests. If they still pass, no test guards the fix. Free, no API key.",
+        "developerName": "connabyss",
+        "category": "Coding",
+        "websiteURL": "https://github.com/connabyss/bite",
+        "composerIcon": "./assets/bite-logo.svg"
+      }
+    }
+  }
 }

@@ -84,6 +84,25 @@ def test_the_agent_directory_files_match_the_release():
         assert [server["command"], *server["args"]] == ["uvx", "bite-check", "mcp"], name  # same as server.json
 
 
+def test_the_codex_listing_finds_its_interface_and_icon():
+    # hashgraph-online/awesome-codex-plugins (12-15) refused Bite: its bundle validator found no "interface" object.
+    # A portable plugin.json carries it under extensions["com.openai"].interface, and the catalog requires
+    # displayName, shortDescription and a composerIcon that is a plugin-relative SVG/PNG under 50 KB with no raster.
+    import json
+    plugin = json.loads((KIT / "plugin.json").read_text(encoding="utf-8"))
+    assert plugin["$schema"] == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+    interface = plugin["extensions"]["com.openai"]["interface"]
+    for field in ("displayName", "shortDescription", "composerIcon"):
+        assert isinstance(interface[field], str) and interface[field].strip(), field
+    icon = interface["composerIcon"]
+    assert icon.startswith("./") and ".." not in icon and "\\" not in icon
+    path = KIT / icon[2:]
+    assert path.is_file() and path.suffix in (".svg", ".png")
+    data = path.read_bytes()
+    assert len(data) <= 50 * 1024
+    assert b"data:image/" not in data and b"TODO" not in data and b"PLACEHOLDER" not in data
+
+
 def test_the_registry_step_runs_only_after_pypi_and_checks_versions_first():
     pub = (WF / "publish.yml").read_text(encoding="utf-8")
     assert "mcp-registry:\n    needs: publish" in pub
